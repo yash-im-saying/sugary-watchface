@@ -29,20 +29,23 @@
       bottom: 0;
       padding: 24px 28px;
       z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       opacity: 0;
       transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
     }
     .corner-dock:hover,
     .corner-dock:focus-within {
-      opacity: 0.88;
+      opacity: 0.9;
     }
-    #cutaway-toggle {
+    .dock-btn {
       appearance: none;
-      background: rgba(14, 16, 21, 0.82);
+      background: rgba(14, 16, 21, 0.9);
       color: #E6DEC8;
-      border: 1px solid rgba(206, 170, 88, 0.32);
+      border: 1px solid rgba(206, 170, 88, 0.35);
       border-radius: 6px;
-      padding: 9px 15px;
+      padding: 8px 14px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       font-size: 12px;
       font-weight: 500;
@@ -51,14 +54,14 @@
       white-space: nowrap;
       transition: border-color 160ms ease, background-color 160ms ease, color 160ms ease;
     }
-    #cutaway-toggle:hover,
-    #cutaway-toggle:focus-visible {
-      border-color: rgba(235, 200, 114, 0.7);
-      background: rgba(20, 23, 30, 0.94);
+    .dock-btn:hover,
+    .dock-btn:focus-visible {
+      border-color: rgba(235, 200, 114, 0.75);
+      background: rgba(20, 23, 30, 0.96);
       color: #FAF3DF;
       outline: none;
     }
-    #cutaway-toggle:focus-visible {
+    .dock-btn:focus-visible {
       box-shadow: 0 0 0 2px rgba(226, 190, 102, 0.55);
     }
   </style>
@@ -66,7 +69,10 @@
 <body>
   <canvas id="movement-canvas" aria-label="Skeletonized Caliber 3255 mechanical wristwatch movement live wallpaper"></canvas>
   <div class="corner-dock">
-    <button id="cutaway-toggle" type="button" aria-pressed="false" data-mode="semi-open">
+    <button id="lighting-toggle" class="dock-btn" type="button" data-lighting="auto">
+      Lighting: Auto
+    </button>
+    <button id="cutaway-toggle" class="dock-btn" type="button" aria-pressed="false" data-mode="semi-open">
       Bridge Cutaway: Semi-Open
     </button>
   </div>
@@ -470,6 +476,56 @@
         midnightSnapProgress,
         preMidnightTension
       }
+    };
+  }
+  var NIGHT_AMBIENT_FLOOR = 0.38;
+  var LUME_ACTIVATION_AMBIENT = 0.7;
+  function smoothstep01(t) {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  }
+  function computeCircadianLighting(date, mode = "auto") {
+    if (mode === "day") {
+      return { ambient: 1, warmth: 0, moonCoolness: 0, lumeIntensity: 0 };
+    }
+    if (mode === "night") {
+      return {
+        ambient: NIGHT_AMBIENT_FLOOR,
+        warmth: 0,
+        moonCoolness: 1,
+        lumeIntensity: 1
+      };
+    }
+    const hoursOfDay = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600 + date.getMilliseconds() / 36e5;
+    let ambient = 1;
+    let warmth = 0;
+    if (hoursOfDay >= 7 && hoursOfDay < 17) {
+      ambient = 1;
+      warmth = 0;
+    } else if (hoursOfDay >= 17 && hoursOfDay < 20.5) {
+      const u = (hoursOfDay - 17) / 3.5;
+      const s = smoothstep01(u);
+      ambient = 1 - (1 - NIGHT_AMBIENT_FLOOR) * s;
+      warmth = Math.sin(u * Math.PI) * 0.85;
+    } else if (hoursOfDay >= 5.5 && hoursOfDay < 7) {
+      const u = (hoursOfDay - 5.5) / 1.5;
+      const s = smoothstep01(u);
+      ambient = NIGHT_AMBIENT_FLOOR + (1 - NIGHT_AMBIENT_FLOOR) * s;
+      warmth = Math.sin(u * Math.PI) * 0.55;
+    } else {
+      ambient = NIGHT_AMBIENT_FLOOR;
+      warmth = 0;
+    }
+    const rawLume = ambient < LUME_ACTIVATION_AMBIENT ? (LUME_ACTIVATION_AMBIENT - ambient) / (LUME_ACTIVATION_AMBIENT - NIGHT_AMBIENT_FLOOR) : 0;
+    const lumeIntensity = smoothstep01(rawLume);
+    const moonCoolness = smoothstep01(
+      (0.75 - ambient) / (0.75 - NIGHT_AMBIENT_FLOOR)
+    );
+    return {
+      ambient,
+      warmth,
+      moonCoolness,
+      lumeIntensity
     };
   }
 
@@ -1227,9 +1283,10 @@
   }
 
   // src/horology/bridges.ts
-  var FULL_HALF = MOVEMENT_RADIUS + 26;
+  var FULL_HALF = MOVEMENT_RADIUS + 18;
   var BALANCE_HALF = ESCAPEMENT.balanceRadius + 14;
-  var HAND_HALF = 435;
+  var BALANCE_BRIDGE_HALF_W = 152;
+  var BALANCE_BRIDGE_HALF_H = 52;
   var SERIF_FONT = '"Didot", "Bodoni MT", "Garamond", "Georgia", "Times New Roman", serif';
   function fillWithTexture(ctx, tex, sizeUnits, fillRule = "nonzero") {
     ctx.save();
@@ -1815,13 +1872,16 @@
     return canvas;
   }
   function renderBalanceBridge(textures, pxPerUnit) {
-    const pixelSize = Math.ceil(FULL_HALF * 2 * pxPerUnit);
-    const canvas = createOffscreenCanvas(pixelSize, pixelSize);
+    const halfW = BALANCE_BRIDGE_HALF_W;
+    const halfH = BALANCE_BRIDGE_HALF_H;
+    const pxW = Math.max(8, Math.ceil(halfW * 2 * pxPerUnit));
+    const pxH = Math.max(8, Math.ceil(halfH * 2 * pxPerUnit));
+    const canvas = createOffscreenCanvas(pxW, pxH);
     const ctx = canvas.getContext("2d");
     ctx.scale(pxPerUnit, pxPerUnit);
-    ctx.translate(FULL_HALF, FULL_HALF);
-    const bx = ESCAPEMENT.balanceX;
-    const by = ESCAPEMENT.balanceY;
+    ctx.translate(halfW, halfH);
+    const bx = 0;
+    const by = 0;
     const traceBridge = () => {
       ctx.beginPath();
       ctx.moveTo(bx - 114, by - 11.5);
@@ -1837,7 +1897,14 @@
     };
     ctx.save();
     traceBridge();
-    fillWithTexture(ctx, textures.cotesDeGeneve, 420);
+    ctx.clip();
+    ctx.drawImage(
+      textures.cotesDeGeneve,
+      -420 - ESCAPEMENT.balanceX,
+      -420 - ESCAPEMENT.balanceY,
+      840,
+      840
+    );
     ctx.restore();
     ctx.save();
     traceBridge();
@@ -1866,7 +1933,14 @@
     ctx.stroke();
     ctx.restore();
     drawRubyChaton(ctx, bx, by, 9.5, true);
-    return canvas;
+    return {
+      canvas,
+      shadowCanvas: bakeRectShadow(canvas, halfW * 2, halfH * 2, pxPerUnit, 13, 0.84),
+      centerX: ESCAPEMENT.balanceX,
+      centerY: ESCAPEMENT.balanceY,
+      halfW,
+      halfH
+    };
   }
   function renderApertureFrames(pxPerUnit) {
     const pixelSize = Math.ceil(FULL_HALF * 2 * pxPerUnit);
@@ -1943,7 +2017,7 @@
       ctx.rotate(a);
       if (h === 0) {
         ctx.save();
-        ctx.translate(416.5, 0);
+        ctx.translate(417.5, 0);
         ctx.rotate(Math.PI / 2);
         const cGrad = ctx.createLinearGradient(-10, -10, 10, 10);
         cGrad.addColorStop(0, "#FFF5CC");
@@ -1976,13 +2050,22 @@
           ctx.arc(tx, ty, 1.45, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.fillStyle = "#F2EAD2";
+        ctx.beginPath();
+        ctx.ellipse(0, 4.3, 3.8, 1.9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(40, 26, 6, 0.65)";
+        ctx.lineWidth = 0.6;
+        ctx.stroke();
         ctx.restore();
       } else if (h === 3) {
         ctx.fillStyle = "#E5C56F";
-        ctx.fillRect(410, -2.5, 13, 5);
-        ctx.strokeStyle = "rgba(40, 26, 6, 0.7)";
+        ctx.fillRect(410, -2.8, 13, 5.6);
+        ctx.strokeStyle = "rgba(40, 26, 6, 0.72)";
         ctx.lineWidth = 0.8;
-        ctx.strokeRect(410, -2.5, 13, 5);
+        ctx.strokeRect(410, -2.8, 13, 5.6);
+        ctx.fillStyle = "#F2EAD2";
+        ctx.fillRect(411.8, -1.35, 9.4, 2.7);
       } else {
         const isMajor = h === 6 || h === 9;
         const len = isMajor ? 33 : 27;
@@ -2020,9 +2103,9 @@
           xStart + lumePad,
           lumeHalfW
         );
-        lumeGrad.addColorStop(0, "#F3FCFF");
-        lumeGrad.addColorStop(0.5, "#D7F1F9");
-        lumeGrad.addColorStop(1, "#A9D6E8");
+        lumeGrad.addColorStop(0, "#FBF6E6");
+        lumeGrad.addColorStop(0.55, "#EFE5C8");
+        lumeGrad.addColorStop(1, "#D4C59E");
         ctx.fillStyle = lumeGrad;
         ctx.fillRect(xStart + lumePad, -lumeHalfW, len - lumePad * 2, lumeHalfW * 2);
       }
@@ -2134,12 +2217,18 @@
     ctx.restore();
     return canvas;
   }
-  function renderBatonHand(pxPerUnit, length, tail, baseHalfW, tipHalfW, lumeStart, lumeEnd) {
-    const pixelSize = Math.ceil(HAND_HALF * 2 * pxPerUnit);
-    const canvas = createOffscreenCanvas(pixelSize, pixelSize);
+  function renderBatonHand(pxPerUnit, length, tail, baseHalfW, tipHalfW, lumeStart, lumeEnd, shadowBlurUnits, shadowOpacity) {
+    const padX = 22;
+    const width = tail + length + padX * 2;
+    const height = 68;
+    const originX = tail + padX;
+    const originY = height * 0.5;
+    const pxW = Math.max(8, Math.ceil(width * pxPerUnit));
+    const pxH = Math.max(8, Math.ceil(height * pxPerUnit));
+    const canvas = createOffscreenCanvas(pxW, pxH);
     const ctx = canvas.getContext("2d");
     ctx.scale(pxPerUnit, pxPerUnit);
-    ctx.translate(HAND_HALF, HAND_HALF);
+    ctx.translate(originX, originY);
     ctx.fillStyle = "rgba(12, 8, 2, 0.94)";
     ctx.beginPath();
     ctx.moveTo(-tail - 1.8, -baseHalfW * 0.74 - 1.3);
@@ -2185,19 +2274,17 @@
     ctx.moveTo(-tail + 4, 0);
     ctx.lineTo(length - 2, 0);
     ctx.stroke();
-    const lumeW = baseHalfW * 0.54;
+    const lumeHalfW = baseHalfW * 0.54;
     ctx.save();
-    ctx.shadowColor = "rgba(145, 230, 255, 0.42)";
-    ctx.shadowBlur = 4;
-    const lumeGrad = ctx.createLinearGradient(lumeStart, -lumeW, lumeStart, lumeW);
-    lumeGrad.addColorStop(0, "#FFFFFF");
-    lumeGrad.addColorStop(0.55, "#F2FAFF");
-    lumeGrad.addColorStop(1, "#D4EEF9");
+    const lumeGrad = ctx.createLinearGradient(lumeStart, -lumeHalfW, lumeStart, lumeHalfW);
+    lumeGrad.addColorStop(0, "#FCF7E8");
+    lumeGrad.addColorStop(0.55, "#F0E6CA");
+    lumeGrad.addColorStop(1, "#D4C69F");
     ctx.fillStyle = lumeGrad;
     ctx.beginPath();
-    ctx.roundRect(lumeStart, -lumeW, lumeEnd - lumeStart, lumeW * 2, lumeW * 0.55);
+    ctx.roundRect(lumeStart, -lumeHalfW, lumeEnd - lumeStart, lumeHalfW * 2, lumeHalfW * 0.55);
     ctx.fill();
-    ctx.strokeStyle = "rgba(32, 20, 4, 0.72)";
+    ctx.strokeStyle = "rgba(32, 20, 4, 0.74)";
     ctx.lineWidth = 0.9;
     ctx.stroke();
     ctx.restore();
@@ -2213,16 +2300,37 @@
     ctx.strokeStyle = "rgba(18, 12, 3, 0.85)";
     ctx.lineWidth = 1;
     ctx.stroke();
-    return canvas;
+    return {
+      canvas,
+      shadowCanvas: bakeRectShadow(canvas, width, height, pxPerUnit, shadowBlurUnits, shadowOpacity),
+      originX,
+      originY,
+      width,
+      height,
+      length,
+      tail,
+      baseHalfW,
+      tipHalfW,
+      lumeStart,
+      lumeEnd,
+      lumeHalfW
+    };
   }
   function renderSecondsHand(pxPerUnit) {
-    const pixelSize = Math.ceil(HAND_HALF * 2 * pxPerUnit);
-    const canvas = createOffscreenCanvas(pixelSize, pixelSize);
-    const ctx = canvas.getContext("2d");
-    ctx.scale(pxPerUnit, pxPerUnit);
-    ctx.translate(HAND_HALF, HAND_HALF);
     const length = 414;
     const tail = 104;
+    const pipX = 282;
+    const padX = 24;
+    const width = tail + length + padX * 2;
+    const height = 56;
+    const originX = tail + padX;
+    const originY = height * 0.5;
+    const pxW = Math.max(8, Math.ceil(width * pxPerUnit));
+    const pxH = Math.max(8, Math.ceil(height * pxPerUnit));
+    const canvas = createOffscreenCanvas(pxW, pxH);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(pxPerUnit, pxPerUnit);
+    ctx.translate(originX, originY);
     const grad = ctx.createLinearGradient(-tail, -4, length, 4);
     grad.addColorStop(0, "#D4AC4F");
     grad.addColorStop(0.3, "#FFF4C4");
@@ -2252,20 +2360,19 @@
     ctx.beginPath();
     ctx.arc(-tail + 12, 0, 4.2, 0, Math.PI * 2);
     ctx.fill();
-    const pipX = 282;
     ctx.fillStyle = "#E8C66D";
     ctx.beginPath();
-    ctx.arc(pipX, 0, 7.6, 0, Math.PI * 2);
+    ctx.arc(pipX, 0, 7.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.save();
-    ctx.shadowColor = "rgba(130, 224, 255, 0.45)";
-    ctx.shadowBlur = 5;
-    ctx.fillStyle = "#E4F7FC";
+    const pipGrad = ctx.createRadialGradient(pipX - 1.2, -1.2, 0.5, pipX, 0, 5.2);
+    pipGrad.addColorStop(0, "#FCF7E8");
+    pipGrad.addColorStop(0.65, "#EFE5C8");
+    pipGrad.addColorStop(1, "#D4C59E");
+    ctx.fillStyle = pipGrad;
     ctx.beginPath();
-    ctx.arc(pipX, 0, 4.9, 0, Math.PI * 2);
+    ctx.arc(pipX, 0, 5.1, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
     const capGrad = ctx.createRadialGradient(-3, -3, 0.5, 0, 0, 10.5);
     capGrad.addColorStop(0, "#FFF8DC");
     capGrad.addColorStop(0.5, "#D7B257");
@@ -2281,23 +2388,42 @@
     ctx.beginPath();
     ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
     ctx.fill();
-    return canvas;
+    return {
+      canvas,
+      shadowCanvas: bakeRectShadow(canvas, width, height, pxPerUnit, 14, 0.84),
+      originX,
+      originY,
+      width,
+      height,
+      length,
+      tail,
+      baseHalfW: 3.2,
+      tipHalfW: 0.9,
+      lumeStart: pipX - 5,
+      lumeEnd: pipX + 5,
+      lumeHalfW: 5.1,
+      pipX
+    };
   }
-  function bakeSpriteShadow(src, halfSize, pxPerUnit, blurUnits, opacity) {
+  function bakeRectShadow(src, widthUnits, heightUnits, pxPerUnit, blurUnits, opacity) {
     const shadowScale = pxPerUnit * 0.5;
-    const pxSize = Math.max(8, Math.ceil(halfSize * 2 * shadowScale));
-    const c = createOffscreenCanvas(pxSize, pxSize);
+    const pxW = Math.max(8, Math.ceil(widthUnits * shadowScale));
+    const pxH = Math.max(8, Math.ceil(heightUnits * shadowScale));
+    const c = createOffscreenCanvas(pxW, pxH);
     const ctx = c.getContext("2d");
-    const offPx = pxSize + 120;
+    const offPx = pxW + 120;
     ctx.save();
     ctx.globalAlpha = opacity;
     ctx.shadowColor = "rgba(0, 0, 0, 1)";
     ctx.shadowBlur = Math.max(2, blurUnits * shadowScale);
     ctx.shadowOffsetX = offPx;
     ctx.shadowOffsetY = 0;
-    ctx.drawImage(src, -offPx, 0, pxSize, pxSize);
+    ctx.drawImage(src, -offPx, 0, pxW, pxH);
     ctx.restore();
     return c;
+  }
+  function bakeSpriteShadow(src, halfSize, pxPerUnit, blurUnits, opacity) {
+    return bakeRectShadow(src, halfSize * 2, halfSize * 2, pxPerUnit, blurUnits, opacity);
   }
   function buildMovementSprites(textures, pxPerUnit) {
     const baseLayer = renderBezelAndTrack(textures, pxPerUnit);
@@ -2309,8 +2435,8 @@
     const bridgesFullSkeleton = renderSkeletonBridges(textures, pxPerUnit, true);
     const balanceBridge = renderBalanceBridge(textures, pxPerUnit);
     const balanceWheel = renderBalanceWheel(pxPerUnit);
-    const hourHand = renderBatonHand(pxPerUnit, 268, 48, 12.8, 9.2, 30, 236);
-    const minuteHand = renderBatonHand(pxPerUnit, 388, 58, 10.2, 6.2, 32, 350);
+    const hourHand = renderBatonHand(pxPerUnit, 268, 48, 12.8, 9.2, 30, 236, 11, 0.88);
+    const minuteHand = renderBatonHand(pxPerUnit, 388, 58, 10.2, 6.2, 32, 350, 13, 0.9);
     const secondHand = renderSecondsHand(pxPerUnit);
     return {
       baseLayer,
@@ -2324,16 +2450,11 @@
       balanceWheel,
       balanceWheelShadow: bakeSpriteShadow(balanceWheel, BALANCE_HALF, pxPerUnit, 10, 0.68),
       balanceBridge,
-      balanceBridgeShadow: bakeSpriteShadow(balanceBridge, FULL_HALF, pxPerUnit, 13, 0.84),
       hourHand,
-      hourHandShadow: bakeSpriteShadow(hourHand, HAND_HALF, pxPerUnit, 11, 0.88),
       minuteHand,
-      minuteHandShadow: bakeSpriteShadow(minuteHand, HAND_HALF, pxPerUnit, 13, 0.9),
       secondHand,
-      secondHandShadow: bakeSpriteShadow(secondHand, HAND_HALF, pxPerUnit, 14, 0.84),
       fullHalfSize: FULL_HALF,
-      balanceHalfSize: BALANCE_HALF,
-      handHalfSize: HAND_HALF
+      balanceHalfSize: BALANCE_HALF
     };
   }
 
@@ -2350,12 +2471,20 @@
       this.cx = 0;
       this.cy = 0;
       this.spritePxPerUnit = 1;
-      this.backdropCanvas = null;
+      this.isReady = false;
+      this.resizeObserver = null;
       this.gearSprites = null;
       this.movementSprites = null;
       this.cutawayMode = "semi-open";
       this.cutawayBlend = 0;
       // 0 = semi-open, 1 = full-skeleton
+      this.lightingMode = "auto";
+      this.currentLighting = {
+        ambient: 1,
+        warmth: 0,
+        moonCoolness: 0,
+        lumeIntensity: 0
+      };
       // Mouse-responsive studio light angle (falls back to slow ambient drift when idle)
       this.lightAngle = -2.35;
       this.targetLightAngle = -2.35;
@@ -2386,13 +2515,31 @@
           this.cutawayMode = "full-skeleton";
           this.cutawayBlend = 1;
         }
+        const lightingParam = params.get("lighting");
+        if (lightingParam === "day" || lightingParam === "night" || lightingParam === "auto") {
+          this.lightingMode = lightingParam;
+        }
       }
+      this.currentLighting = computeCircadianLighting(
+        new Date(Date.now() + this.timeOffsetMs),
+        this.lightingMode
+      );
       this.handleResize = this.handleResize.bind(this);
       this.handlePointerMove = this.handlePointerMove.bind(this);
       this.tick = this.tick.bind(this);
       this.resize(true);
       window.addEventListener("resize", this.handleResize, { passive: true });
       window.addEventListener("pointermove", this.handlePointerMove, { passive: true });
+      if (typeof ResizeObserver !== "undefined") {
+        try {
+          this.resizeObserver = new ResizeObserver(() => {
+            if (!this.destroyed) this.resize(false);
+          });
+          this.resizeObserver.observe(this.canvas);
+        } catch {
+          this.resizeObserver = null;
+        }
+      }
     }
     start() {
       if (this.rafId !== null || this.destroyed) return;
@@ -2409,6 +2556,13 @@
         clearTimeout(this.timeoutId);
         this.timeoutId = null;
       }
+      if (this.resizeObserver) {
+        try {
+          this.resizeObserver.disconnect();
+        } catch {
+        }
+        this.resizeObserver = null;
+      }
       window.removeEventListener("resize", this.handleResize);
       window.removeEventListener("pointermove", this.handlePointerMove);
     }
@@ -2424,6 +2578,20 @@
       this.setCutawayMode(next);
       return next;
     }
+    getLightingMode() {
+      return this.lightingMode;
+    }
+    setLightingMode(mode) {
+      this.lightingMode = mode;
+      this.callbacks.onLightingChange?.(mode);
+    }
+    cycleLightingMode() {
+      const order = ["auto", "day", "night"];
+      const idx = order.indexOf(this.lightingMode);
+      const next = order[(idx + 1) % order.length];
+      this.setLightingMode(next);
+      return next;
+    }
     handleResize() {
       this.resize(false);
     }
@@ -2436,83 +2604,110 @@
       this.lastPointerMoveMs = performance.now();
     }
     resize(forceRebuild) {
-      const rect = this.canvas.getBoundingClientRect();
-      const cssW = Math.max(320, Math.round(rect.width || window.innerWidth));
-      const cssH = Math.max(240, Math.round(rect.height || window.innerHeight));
-      const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-      this.width = cssW;
-      this.height = cssH;
-      this.dpr = dpr;
-      this.canvas.width = Math.round(cssW * dpr);
-      this.canvas.height = Math.round(cssH * dpr);
-      this.cx = cssW * 0.5;
-      this.cy = cssH * 0.5;
-      const targetDiameter = Math.min(cssH * 0.76, cssW * 0.66);
-      this.scale = targetDiameter / (MOVEMENT_RADIUS * 2);
-      this.buildBackdrop();
-      const desiredPxPerUnit = Math.max(0.85, Math.min(2.4, this.scale * dpr));
-      if (forceRebuild || !this.gearSprites || !this.movementSprites || Math.abs(desiredPxPerUnit - this.spritePxPerUnit) / this.spritePxPerUnit > 0.18) {
-        this.spritePxPerUnit = desiredPxPerUnit;
-        const texSize = desiredPxPerUnit > 1.35 ? 768 : 512;
-        const textures = createProceduralTextures(texSize);
-        this.gearSprites = buildGearSpriteCache(desiredPxPerUnit);
-        this.movementSprites = buildMovementSprites(textures, desiredPxPerUnit);
+      if (this.destroyed) return;
+      try {
+        const rect = this.canvas.getBoundingClientRect();
+        const rawW = rect.width || window.innerWidth || 0;
+        const rawH = rect.height || window.innerHeight || 0;
+        if (rawW < 2 || rawH < 2) {
+          this.isReady = false;
+          return;
+        }
+        const cssW = Math.round(rawW);
+        const cssH = Math.round(rawH);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const targetW = Math.max(2, Math.round(cssW * dpr));
+        const targetH = Math.max(2, Math.round(cssH * dpr));
+        this.width = cssW;
+        this.height = cssH;
+        this.dpr = dpr;
+        if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+          this.canvas.width = targetW;
+          this.canvas.height = targetH;
+        }
+        this.cx = cssW * 0.5;
+        this.cy = cssH * 0.5;
+        const targetDiameter = Math.min(cssH * 0.76, cssW * 0.66);
+        this.scale = targetDiameter / (MOVEMENT_RADIUS * 2);
+        const desiredPxPerUnit = Math.max(0.75, Math.min(1.5, this.scale * dpr));
+        if (forceRebuild || !this.gearSprites || !this.movementSprites || Math.abs(desiredPxPerUnit - this.spritePxPerUnit) / this.spritePxPerUnit > 0.18) {
+          this.spritePxPerUnit = desiredPxPerUnit;
+          const textures = createProceduralTextures(512);
+          this.gearSprites = buildGearSpriteCache(desiredPxPerUnit);
+          this.movementSprites = buildMovementSprites(textures, desiredPxPerUnit);
+        }
+        this.isReady = true;
+      } catch {
+        this.isReady = false;
       }
     }
     /**
-     * Deep obsidian matte-vignette background (#08090B to #121418).
+     * Direct GPU radial vignette backdrop (#08090B to #121418 in day, dimming smoothly
+     * to atmospheric low-ambient moonlight at night) — zero offscreen full-screen VRAM!
      */
-    buildBackdrop() {
+    drawBackdrop(ctx, lighting) {
       const w = this.canvas.width;
       const h = this.canvas.height;
-      const bg = createOffscreenCanvas(w, h);
-      const ctx = bg.getContext("2d");
       const rMax = Math.hypot(w, h) * 0.56;
+      const a = lighting.ambient;
+      const cool = lighting.moonCoolness;
+      const c0r = Math.round(7 + 11 * a);
+      const c0g = Math.round(9 + 11 * a + 2 * cool);
+      const c0b = Math.round(13 + 11 * a + 5 * cool);
+      const c1r = Math.round(5 + 8 * a);
+      const c1g = Math.round(6 + 9 * a + 1 * cool);
+      const c1b = Math.round(8 + 11 * a + 3 * cool);
+      const c2r = Math.round(3 + 5 * a);
+      const c2g = Math.round(4 + 5 * a);
+      const c2b = Math.round(5 + 6 * a + 2 * cool);
       const grad = ctx.createRadialGradient(w * 0.5, h * 0.48, rMax * 0.04, w * 0.5, h * 0.5, rMax);
-      grad.addColorStop(0, "#121418");
-      grad.addColorStop(0.38, "#0D0F13");
-      grad.addColorStop(0.75, "#090A0D");
-      grad.addColorStop(1, "#08090B");
+      grad.addColorStop(0, `rgb(${c0r}, ${c0g}, ${c0b})`);
+      grad.addColorStop(0.45, `rgb(${c1r}, ${c1g}, ${c1b})`);
+      grad.addColorStop(1, `rgb(${c2r}, ${c2g}, ${c2b})`);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
-      const img = ctx.getImageData(0, 0, w, h);
-      const data = img.data;
-      let seed = 133742;
-      for (let i = 0; i < data.length; i += 4) {
-        seed = seed * 1664525 + 1013904223 | 0;
-        const n = (seed >>> 24 & 3) - 1;
-        data[i] = Math.max(0, Math.min(255, data[i] + n));
-        data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
-        data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
-      }
-      ctx.putImageData(img, 0, 0);
-      this.backdropCanvas = bg;
     }
     tick(nowMs) {
       if (this.destroyed) return;
       const frameStart = performance.now();
       const dt = Math.min(0.1, Math.max(1e-3, (nowMs - this.lastFrameMs) / 1e3));
       this.lastFrameMs = nowMs;
-      const targetBlend = this.cutawayMode === "full-skeleton" ? 1 : 0;
-      const blendStep = 1 - Math.exp(-dt * 14);
-      this.cutawayBlend += (targetBlend - this.cutawayBlend) * blendStep;
-      if (Math.abs(targetBlend - this.cutawayBlend) < 4e-3) {
-        this.cutawayBlend = targetBlend;
+      if (!this.isReady) {
+        this.resize(true);
       }
-      if (nowMs - this.lastPointerMoveMs > 3200) {
-        const ambientPhase = nowMs * 22e-5;
-        this.targetLightAngle = -2.35 + Math.sin(ambientPhase) * 0.42;
-        this.targetLightElevation = 0.34 + Math.cos(ambientPhase * 0.7) * 0.1;
+      if (this.isReady) {
+        const targetBlend = this.cutawayMode === "full-skeleton" ? 1 : 0;
+        const blendStep = 1 - Math.exp(-dt * 14);
+        this.cutawayBlend += (targetBlend - this.cutawayBlend) * blendStep;
+        if (Math.abs(targetBlend - this.cutawayBlend) < 4e-3) {
+          this.cutawayBlend = targetBlend;
+        }
+        const currentDate = new Date(Date.now() + this.timeOffsetMs);
+        const targetLight = computeCircadianLighting(currentDate, this.lightingMode);
+        const litStep = 1 - Math.exp(-dt * 8.5);
+        this.currentLighting = {
+          ambient: this.currentLighting.ambient + (targetLight.ambient - this.currentLighting.ambient) * litStep,
+          warmth: this.currentLighting.warmth + (targetLight.warmth - this.currentLighting.warmth) * litStep,
+          moonCoolness: this.currentLighting.moonCoolness + (targetLight.moonCoolness - this.currentLighting.moonCoolness) * litStep,
+          lumeIntensity: this.currentLighting.lumeIntensity + (targetLight.lumeIntensity - this.currentLighting.lumeIntensity) * litStep
+        };
+        if (Math.abs(targetLight.ambient - this.currentLighting.ambient) < 2e-3) {
+          this.currentLighting = targetLight;
+        }
+        if (nowMs - this.lastPointerMoveMs > 3200) {
+          const ambientPhase = nowMs * 22e-5;
+          this.targetLightAngle = -2.35 + Math.sin(ambientPhase) * 0.42;
+          this.targetLightElevation = 0.34 + Math.cos(ambientPhase * 0.7) * 0.1;
+        }
+        let dA = this.targetLightAngle - this.lightAngle;
+        while (dA > Math.PI) dA -= Math.PI * 2;
+        while (dA < -Math.PI) dA += Math.PI * 2;
+        const lightLerp = 1 - Math.exp(-dt * 3.5);
+        this.lightAngle += dA * lightLerp;
+        this.lightElevation += (this.targetLightElevation - this.lightElevation) * lightLerp;
+        const state = computeMovementState(currentDate);
+        this.renderFrame(state, this.currentLighting);
       }
-      let dA = this.targetLightAngle - this.lightAngle;
-      while (dA > Math.PI) dA -= Math.PI * 2;
-      while (dA < -Math.PI) dA += Math.PI * 2;
-      const lightLerp = 1 - Math.exp(-dt * 3.5);
-      this.lightAngle += dA * lightLerp;
-      this.lightElevation += (this.targetLightElevation - this.lightElevation) * lightLerp;
-      const currentDate = new Date(Date.now() + this.timeOffsetMs);
-      const state = computeMovementState(currentDate);
-      this.renderFrame(state);
       const frameCost = performance.now() - frameStart;
       if (frameCost > 14) {
         this.rafId = null;
@@ -2526,18 +2721,13 @@
         this.rafId = requestAnimationFrame(this.tick);
       }
     }
-    renderFrame(state) {
+    renderFrame(state, lighting) {
       const ctx = this.ctx;
       const gears = this.gearSprites;
       const sprites = this.movementSprites;
-      if (!gears || !sprites) return;
+      if (!gears || !sprites || this.canvas.width < 2 || this.canvas.height < 2) return;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      if (this.backdropCanvas) {
-        ctx.drawImage(this.backdropCanvas, 0, 0);
-      } else {
-        ctx.fillStyle = "#08090B";
-        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-      }
+      this.drawBackdrop(ctx, lighting);
       const totalScale = this.scale * this.dpr;
       ctx.setTransform(totalScale, 0, 0, totalScale, this.cx * this.dpr, this.cy * this.dpr);
       const fullSize = sprites.fullHalfSize * 2;
@@ -2606,22 +2796,32 @@
         ctx.drawImage(sprites.bridgesFullSkeleton, fullOff, fullOff, fullSize, fullSize);
         ctx.restore();
       }
+      const bb = sprites.balanceBridge;
       ctx.drawImage(
-        sprites.balanceBridgeShadow,
-        fullOff + shX * 1.45,
-        fullOff + shY * 1.45,
-        fullSize,
-        fullSize
+        bb.shadowCanvas,
+        bb.centerX - bb.halfW + shX * 1.45,
+        bb.centerY - bb.halfH + shY * 1.45,
+        bb.halfW * 2,
+        bb.halfH * 2
       );
-      ctx.drawImage(sprites.balanceBridge, fullOff, fullOff, fullSize, fullSize);
+      ctx.drawImage(
+        bb.canvas,
+        bb.centerX - bb.halfW,
+        bb.centerY - bb.halfH,
+        bb.halfW * 2,
+        bb.halfH * 2
+      );
       ctx.drawImage(sprites.apertureFrames, fullOff, fullOff, fullSize, fullSize);
       this.drawCyclopsMagnifier(ctx, state, sprites);
-      const handSize = sprites.handHalfSize * 2;
-      const handOff = -sprites.handHalfSize;
-      this.drawHand(ctx, sprites.hourHand, sprites.hourHandShadow, state.hands.hour, handOff, handSize, shX * 2.1, shY * 2.1);
-      this.drawHand(ctx, sprites.minuteHand, sprites.minuteHandShadow, state.hands.minute, handOff, handSize, shX * 2.6, shY * 2.6);
-      this.drawHand(ctx, sprites.secondHand, sprites.secondHandShadow, state.hands.second, handOff, handSize, shX * 3.1, shY * 3.1);
-      this.drawDynamicLightSheen(ctx);
+      this.drawCircadianMovementAtmosphere(ctx, lighting);
+      if (lighting.lumeIntensity > 5e-3) {
+        this.drawRadiumDialLightSpill(ctx, state, sprites, lighting.lumeIntensity);
+        this.drawRadiumMarkerGlow(ctx, lighting.lumeIntensity);
+      }
+      this.drawHand(ctx, sprites.hourHand, state.hands.hour, shX * 2.1, shY * 2.1, lighting);
+      this.drawHand(ctx, sprites.minuteHand, state.hands.minute, shX * 2.6, shY * 2.6, lighting);
+      this.drawHand(ctx, sprites.secondHand, state.hands.second, shX * 3.1, shY * 3.1, lighting);
+      this.drawDynamicLightSheen(ctx, lighting);
     }
     drawGear(ctx, id, angle, shX, shY) {
       const spec = GEARS[id];
@@ -2645,15 +2845,257 @@
       ctx.drawImage(sprite.canvas, -sprite.halfSize, -sprite.halfSize, size, size);
       ctx.restore();
     }
-    drawHand(ctx, sprite, shadowSprite, angle, offset, size, shX, shY) {
+    drawHand(ctx, hand, angle, shX, shY, lighting) {
       ctx.save();
       ctx.translate(shX, shY);
       ctx.rotate(angle);
-      ctx.drawImage(shadowSprite, offset, offset, size, size);
+      ctx.drawImage(hand.shadowCanvas, -hand.originX, -hand.originY, hand.width, hand.height);
       ctx.restore();
       ctx.save();
       ctx.rotate(angle);
-      ctx.drawImage(sprite, offset, offset, size, size);
+      ctx.drawImage(hand.canvas, -hand.originX, -hand.originY, hand.width, hand.height);
+      const dimAlpha = (1 - lighting.ambient) * 0.88;
+      if (dimAlpha > 5e-3) {
+        ctx.fillStyle = `rgba(6, 10, 18, ${dimAlpha.toFixed(3)})`;
+        if (hand.pipX !== void 0) {
+          ctx.beginPath();
+          ctx.moveTo(-hand.tail, -3.4);
+          ctx.lineTo(0, -3.2);
+          ctx.lineTo(hand.length, -1);
+          ctx.lineTo(hand.length, 1);
+          ctx.lineTo(0, 3.2);
+          ctx.lineTo(-hand.tail, 3.4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(-hand.tail + 12, 0, 9.8, 0, Math.PI * 2);
+          ctx.arc(0, 0, 10.6, 0, Math.PI * 2);
+          ctx.arc(hand.pipX, 0, 8, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(-hand.tail - 1.5, -hand.baseHalfW * 0.74 - 1);
+          ctx.lineTo(0, -hand.baseHalfW - 1);
+          ctx.lineTo(hand.length - 10, -hand.tipHalfW - 1);
+          ctx.lineTo(hand.length + 1.5, 0);
+          ctx.lineTo(hand.length - 10, hand.tipHalfW + 1);
+          ctx.lineTo(0, hand.baseHalfW + 1);
+          ctx.lineTo(-hand.tail - 1.5, hand.baseHalfW * 0.74 + 1);
+          ctx.closePath();
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(0, 0, hand.baseHalfW * 1.52, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      const lume = lighting.lumeIntensity;
+      if (lume > 5e-3) {
+        ctx.save();
+        ctx.shadowColor = `rgba(102, 204, 102, ${(0.88 * lume).toFixed(3)})`;
+        ctx.shadowBlur = 11 * lume;
+        if (hand.pipX !== void 0) {
+          const pipGrad = ctx.createRadialGradient(hand.pipX, 0, 0.4, hand.pipX, 0, 5.4);
+          pipGrad.addColorStop(0, `rgba(232, 255, 214, ${(0.98 * lume).toFixed(3)})`);
+          pipGrad.addColorStop(0.55, `rgba(197, 245, 164, ${(0.96 * lume).toFixed(3)})`);
+          pipGrad.addColorStop(1, `rgba(102, 204, 102, ${(0.86 * lume).toFixed(3)})`);
+          ctx.fillStyle = pipGrad;
+          ctx.beginPath();
+          ctx.arc(hand.pipX, 0, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const w = hand.lumeHalfW;
+          const coreGrad = ctx.createLinearGradient(hand.lumeStart, -w, hand.lumeStart, w);
+          coreGrad.addColorStop(0, `rgba(140, 224, 124, ${(0.92 * lume).toFixed(3)})`);
+          coreGrad.addColorStop(0.5, `rgba(197, 245, 164, ${(0.98 * lume).toFixed(3)})`);
+          coreGrad.addColorStop(1, `rgba(140, 224, 124, ${(0.92 * lume).toFixed(3)})`);
+          ctx.fillStyle = coreGrad;
+          ctx.beginPath();
+          ctx.roundRect(hand.lumeStart, -w, hand.lumeEnd - hand.lumeStart, w * 2, w * 0.55);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = `rgba(229, 255, 210, ${(0.62 * lume).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.roundRect(
+            hand.lumeStart + 2.5,
+            -w * 0.36,
+            hand.lumeEnd - hand.lumeStart - 5,
+            w * 0.72,
+            w * 0.35
+          );
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+    /**
+     * Applies circadian dimming (~38% atmospheric moonlight at night so every gear tooth
+     * and 904L steel chamfer remains visible) plus golden evening warmth & cool moonlight rim.
+     */
+    drawCircadianMovementAtmosphere(ctx, lighting) {
+      const rBezelOut = CALENDAR_GEOMETRY.bezelOuterRadius + 4;
+      const dimStrength = 1 - lighting.ambient;
+      if (dimStrength < 2e-3 && lighting.warmth < 5e-3) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, rBezelOut, 0, Math.PI * 2);
+      ctx.clip();
+      if (dimStrength > 2e-3) {
+        const cool = lighting.moonCoolness;
+        const r = Math.round(8 - 3 * cool);
+        const g = Math.round(10 + 1 * cool);
+        const b = Math.round(14 + 12 * cool);
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(dimStrength * 0.95).toFixed(3)})`;
+        ctx.fillRect(-rBezelOut, -rBezelOut, rBezelOut * 2, rBezelOut * 2);
+      }
+      if (lighting.warmth > 5e-3) {
+        const lx = Math.cos(this.lightAngle) * rBezelOut * 0.75;
+        const ly = Math.sin(this.lightAngle) * rBezelOut * 0.75;
+        const warmGrad = ctx.createRadialGradient(lx, ly, 40, 0, 0, rBezelOut * 1.15);
+        warmGrad.addColorStop(0, `rgba(255, 198, 118, ${(0.18 * lighting.warmth).toFixed(3)})`);
+        warmGrad.addColorStop(0.55, `rgba(235, 158, 72, ${(0.07 * lighting.warmth).toFixed(3)})`);
+        warmGrad.addColorStop(1, "rgba(180, 108, 42, 0.0)");
+        ctx.fillStyle = warmGrad;
+        ctx.fillRect(-rBezelOut, -rBezelOut, rBezelOut * 2, rBezelOut * 2);
+      }
+      if (lighting.moonCoolness > 0.01) {
+        const lx = Math.cos(this.lightAngle) * rBezelOut * 0.8;
+        const ly = Math.sin(this.lightAngle) * rBezelOut * 0.8;
+        const moonGrad = ctx.createRadialGradient(lx, ly, 24, lx * 0.35, ly * 0.35, rBezelOut * 1.05);
+        moonGrad.addColorStop(0, `rgba(178, 208, 245, ${(0.11 * lighting.moonCoolness).toFixed(3)})`);
+        moonGrad.addColorStop(0.55, `rgba(130, 166, 212, ${(0.04 * lighting.moonCoolness).toFixed(3)})`);
+        moonGrad.addColorStop(1, "rgba(80, 112, 160, 0.0)");
+        ctx.fillStyle = moonGrad;
+        ctx.fillRect(-rBezelOut, -rBezelOut, rBezelOut * 2, rBezelOut * 2);
+      }
+      ctx.restore();
+    }
+    /**
+     * Subtle physical green photoluminescent light-spill reflected onto the dimmed dial,
+     * bridges, and spinning gears immediately underneath the glowing radium hands & markers.
+     * Rendered strictly with soft radial gradients (zero ctx.filter blur).
+     */
+    drawRadiumDialLightSpill(ctx, state, sprites, lume) {
+      const rDial = CALENDAR_GEOMETRY.bezelInnerRadius;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, rDial, 0, Math.PI * 2);
+      ctx.clip();
+      const paintLinearSpill = (angle, startR, endR, radiusY, peakAlpha) => {
+        const midR = (startR + endR) * 0.5;
+        const halfLen = (endR - startR) * 0.5 + radiusY * 0.45;
+        ctx.save();
+        ctx.rotate(angle);
+        ctx.translate(midR, 0);
+        ctx.scale(halfLen / radiusY, 1);
+        const g = ctx.createRadialGradient(0, 0, radiusY * 0.08, 0, 0, radiusY);
+        g.addColorStop(0, `rgba(102, 204, 102, ${(peakAlpha * lume).toFixed(3)})`);
+        g.addColorStop(0.42, `rgba(102, 204, 102, ${(peakAlpha * 0.42 * lume).toFixed(3)})`);
+        g.addColorStop(1, "rgba(102, 204, 102, 0.0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, radiusY, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      paintLinearSpill(
+        state.hands.hour,
+        sprites.hourHand.lumeStart,
+        sprites.hourHand.lumeEnd,
+        46,
+        0.17
+      );
+      paintLinearSpill(
+        state.hands.minute,
+        sprites.minuteHand.lumeStart,
+        sprites.minuteHand.lumeEnd,
+        42,
+        0.16
+      );
+      const pipX = sprites.secondHand.pipX ?? 282;
+      ctx.save();
+      ctx.rotate(state.hands.second);
+      const pipSpill = ctx.createRadialGradient(pipX, 0, 2, pipX, 0, 34);
+      pipSpill.addColorStop(0, `rgba(102, 204, 102, ${(0.18 * lume).toFixed(3)})`);
+      pipSpill.addColorStop(0.48, `rgba(102, 204, 102, ${(0.06 * lume).toFixed(3)})`);
+      pipSpill.addColorStop(1, "rgba(102, 204, 102, 0.0)");
+      ctx.fillStyle = pipSpill;
+      ctx.beginPath();
+      ctx.arc(pipX, 0, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      for (let h = 0; h < 12; h++) {
+        const a = -Math.PI / 2 + h / 12 * Math.PI * 2;
+        const rMarker = h === 0 || h === 3 ? 416 : 408;
+        const mx = Math.cos(a) * rMarker;
+        const my = Math.sin(a) * rMarker;
+        const haloR = h === 0 ? 30 : 28;
+        const g = ctx.createRadialGradient(mx, my, 2, mx, my, haloR);
+        g.addColorStop(0, `rgba(102, 204, 102, ${(0.18 * lume).toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(102, 204, 102, ${(0.06 * lume).toFixed(3)})`);
+        g.addColorStop(1, "rgba(102, 204, 102, 0.0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(mx, my, haloR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    /**
+     * Photoluminescent vintage radium-green glow (#C5F5A4 core + soft #66CC66 bloom)
+     * on all 12 hour markers and the 12 o'clock coronet marker.
+     */
+    drawRadiumMarkerGlow(ctx, lume) {
+      const rRehautIn = 429;
+      ctx.save();
+      ctx.shadowColor = `rgba(102, 204, 102, ${(0.92 * lume).toFixed(3)})`;
+      ctx.shadowBlur = 10 * lume;
+      for (let h = 0; h < 12; h++) {
+        const a = -Math.PI / 2 + h / 12 * Math.PI * 2;
+        ctx.save();
+        ctx.rotate(a);
+        if (h === 0) {
+          ctx.translate(417.5, 0);
+          ctx.rotate(Math.PI / 2);
+          ctx.fillStyle = `rgba(197, 245, 164, ${(0.96 * lume).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(0, 4.3, 4.2, 2.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const tips = [
+            [-9.5, -4.5],
+            [-4.5, -7.5],
+            [0, -9.5],
+            [4.5, -7.5],
+            [9.5, -4.5]
+          ];
+          for (const [tx, ty] of tips) {
+            ctx.beginPath();
+            ctx.arc(tx, ty, 1.55, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (h === 3) {
+          ctx.fillStyle = `rgba(197, 245, 164, ${(0.95 * lume).toFixed(3)})`;
+          ctx.fillRect(411.8, -1.4, 9.4, 2.8);
+        } else {
+          const isMajor = h === 6 || h === 9;
+          const len = isMajor ? 33 : 27;
+          const halfW = isMajor ? 5.6 : 4.6;
+          const xEnd = rRehautIn - 5;
+          const xStart = xEnd - len;
+          const lumePad = 3.2;
+          const lumeHalfW = halfW * 0.48;
+          ctx.fillStyle = `rgba(197, 245, 164, ${(0.96 * lume).toFixed(3)})`;
+          ctx.fillRect(xStart + lumePad, -lumeHalfW, len - lumePad * 2, lumeHalfW * 2);
+          ctx.fillStyle = `rgba(232, 255, 214, ${(0.65 * lume).toFixed(3)})`;
+          ctx.fillRect(
+            xStart + lumePad + 1.5,
+            -lumeHalfW * 0.42,
+            len - lumePad * 2 - 3,
+            lumeHalfW * 0.84
+          );
+        }
+        ctx.restore();
+      }
       ctx.restore();
     }
     /**
@@ -3028,13 +3470,17 @@
     }
     /**
      * Subtle, unobtrusive metallic light-sheen sweep + dynamic per-flute 3D bezel
-     * specular hotspots that respond gently to mouse/ambient light angle.
+     * specular hotspots that respond gently to mouse/ambient light angle and circadian warmth.
      */
-    drawDynamicLightSheen(ctx) {
+    drawDynamicLightSheen(ctx, lighting) {
       const rBezelOut = CALENDAR_GEOMETRY.bezelOuterRadius;
       const rBezelIn = CALENDAR_GEOMETRY.bezelInnerRadius;
       const lx = Math.cos(this.lightAngle) * rBezelOut;
       const ly = Math.sin(this.lightAngle) * rBezelOut;
+      const intensityScale = 0.45 + 0.55 * lighting.ambient;
+      const sr = Math.round(255 - 26 * lighting.moonCoolness);
+      const sg = Math.round(252 - 18 * lighting.warmth - 16 * lighting.moonCoolness);
+      const sb = Math.round(230 - 52 * lighting.warmth + 20 * lighting.moonCoolness);
       ctx.save();
       const flutes = 72;
       const fluteStep = Math.PI * 2 / flutes;
@@ -3046,9 +3492,9 @@
         const aPeak = a0 + fluteStep * 0.5;
         const a1 = a0 + fluteStep;
         const nL = a0 + fluteStep * 0.25 - 1.02;
-        const hitL = Math.pow(Math.max(0, Math.cos(nL - keyA)), 9) * 0.44 + Math.pow(Math.max(0, Math.cos(nL - bounceA)), 10) * 0.22;
-        if (hitL > 0.03) {
-          ctx.fillStyle = `rgba(255, 252, 230, ${hitL.toFixed(3)})`;
+        const hitL = (Math.pow(Math.max(0, Math.cos(nL - keyA)), 9) * 0.44 + Math.pow(Math.max(0, Math.cos(nL - bounceA)), 10) * 0.22) * intensityScale;
+        if (hitL > 0.025) {
+          ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${hitL.toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(0, 0, rBezelOut - 1.5, a0, aPeak, false);
           ctx.arc(0, 0, rBezelIn + 1.5, aPeak, a0, true);
@@ -3056,9 +3502,9 @@
           ctx.fill();
         }
         const nR = aPeak + fluteStep * 0.25 + 1.02;
-        const hitR = Math.pow(Math.max(0, Math.cos(nR - keyA)), 9) * 0.44 + Math.pow(Math.max(0, Math.cos(nR - bounceA)), 10) * 0.22;
-        if (hitR > 0.03) {
-          ctx.fillStyle = `rgba(255, 252, 230, ${hitR.toFixed(3)})`;
+        const hitR = (Math.pow(Math.max(0, Math.cos(nR - keyA)), 9) * 0.44 + Math.pow(Math.max(0, Math.cos(nR - bounceA)), 10) * 0.22) * intensityScale;
+        if (hitR > 0.025) {
+          ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${hitR.toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(0, 0, rBezelOut - 1.5, aPeak, a1, false);
           ctx.arc(0, 0, rBezelIn + 1.5, a1, aPeak, true);
@@ -3078,11 +3524,11 @@
         -lx * 0.85,
         -ly * 0.85
       );
-      sweepGrad.addColorStop(0, "rgba(232, 242, 255, 0.06)");
-      sweepGrad.addColorStop(0.28, "rgba(232, 242, 255, 0.02)");
+      sweepGrad.addColorStop(0, `rgba(232, 242, 255, ${(0.06 * intensityScale).toFixed(3)})`);
+      sweepGrad.addColorStop(0.28, `rgba(232, 242, 255, ${(0.02 * intensityScale).toFixed(3)})`);
       sweepGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.0)");
-      sweepGrad.addColorStop(0.76, "rgba(255, 244, 214, 0.02)");
-      sweepGrad.addColorStop(1, "rgba(255, 242, 206, 0.045)");
+      sweepGrad.addColorStop(0.76, `rgba(${sr}, ${sg}, ${sb}, ${(0.02 * intensityScale).toFixed(3)})`);
+      sweepGrad.addColorStop(1, `rgba(${sr}, ${sg}, ${sb}, ${(0.045 * intensityScale).toFixed(3)})`);
       ctx.translate(offset * 0.14, offset * 0.14);
       ctx.fillStyle = sweepGrad;
       ctx.fillRect(-rBezelIn, -rBezelIn, rBezelIn * 2, rBezelIn * 2);
@@ -3092,25 +3538,43 @@
   };
 
   // src/horology/standalone.ts
+  var LIGHTING_LABELS = {
+    auto: "Lighting: Auto",
+    day: "Lighting: Day",
+    night: "Lighting: Night"
+  };
   function initStandaloneWallpaper() {
     const canvas = document.getElementById("movement-canvas");
     const toggleBtn = document.getElementById("cutaway-toggle");
+    const lightingBtn = document.getElementById("lighting-toggle");
     if (!canvas) return;
-    const updateButtonUI = (mode) => {
+    const updateCutawayUI = (mode) => {
       if (!toggleBtn) return;
       const isFull = mode === "full-skeleton";
       toggleBtn.setAttribute("aria-pressed", String(isFull));
       toggleBtn.dataset.mode = mode;
       toggleBtn.textContent = isFull ? "Bridge Cutaway: Full Skeleton" : "Bridge Cutaway: Semi-Open";
     };
+    const updateLightingUI = (mode) => {
+      if (!lightingBtn) return;
+      lightingBtn.dataset.lighting = mode;
+      lightingBtn.textContent = LIGHTING_LABELS[mode];
+    };
     const engine = new Caliber3255Engine(canvas, {
-      onCutawayChange: updateButtonUI
+      onCutawayChange: updateCutawayUI,
+      onLightingChange: updateLightingUI
     });
-    updateButtonUI(engine.getCutawayMode());
+    updateCutawayUI(engine.getCutawayMode());
+    updateLightingUI(engine.getLightingMode());
     engine.start();
     if (toggleBtn) {
       toggleBtn.addEventListener("click", () => {
         engine.toggleCutaway();
+      });
+    }
+    if (lightingBtn) {
+      lightingBtn.addEventListener("click", () => {
+        engine.cycleLightingMode();
       });
     }
     window.addEventListener("beforeunload", () => {

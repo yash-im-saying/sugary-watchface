@@ -6,8 +6,11 @@ import {
   BEATS_PER_SECOND,
   BEAT_DURATION_MS,
   MIDNIGHT_SNAP_MS,
+  NIGHT_AMBIENT_FLOOR,
+  LUME_ACTIVATION_AMBIENT,
   computeMeshingPhaseError,
   computeMovementState,
+  computeCircadianLighting,
   mechanicalBeatSnap,
   calendarSnapEasing,
 } from './kinematics';
@@ -149,3 +152,40 @@ test('midnight rollover snaps both Date and Day rings cleanly and deflects jumpe
     Math.abs(settled.calendar.dayRingAngle - -1 * ((Math.PI * 2) / 7)) < 1e-12,
   );
 });
+
+test('circadian lighting curve transitions smoothly across Day, Evening, Night, and Dawn with radium lume below 70% ambient', () => {
+  // Day (12:00): 100% ambient, unlit lume
+  const noon = computeCircadianLighting(new Date(2026, 5, 15, 12, 0, 0), 'auto');
+  assert.equal(noon.ambient, 1.0);
+  assert.equal(noon.warmth, 0);
+  assert.equal(noon.lumeIntensity, 0);
+
+  // Evening midpoint (18:45): warm golden-hour specular highlights, dimmed ambient, lume starting to glow
+  const eveningMid = computeCircadianLighting(new Date(2026, 5, 15, 18, 45, 0), 'auto');
+  assert.ok(eveningMid.ambient < LUME_ACTIVATION_AMBIENT && eveningMid.ambient > NIGHT_AMBIENT_FLOOR);
+  assert.ok(eveningMid.warmth > 0.7);
+  assert.ok(eveningMid.lumeIntensity > 0 && eveningMid.lumeIntensity < 1);
+
+  // Night (23:00 & 02:30): ~38% atmospheric moonlight floor (never pitch black), full radium lume
+  const lateNight = computeCircadianLighting(new Date(2026, 5, 15, 23, 0, 0), 'auto');
+  const earlyNight = computeCircadianLighting(new Date(2026, 5, 15, 2, 30, 0), 'auto');
+  assert.equal(lateNight.ambient, NIGHT_AMBIENT_FLOOR);
+  assert.equal(lateNight.lumeIntensity, 1);
+  assert.equal(earlyNight.ambient, NIGHT_AMBIENT_FLOOR);
+  assert.equal(earlyNight.lumeIntensity, 1);
+
+  // Dawn (06:15): smoothly brightening back toward daylight
+  const dawn = computeCircadianLighting(new Date(2026, 5, 15, 6, 15, 0), 'auto');
+  assert.ok(dawn.ambient > NIGHT_AMBIENT_FLOOR && dawn.ambient < 1.0);
+  assert.ok(dawn.warmth > 0.4);
+
+  // Manual Day & Night overrides work regardless of system clock
+  const forcedNight = computeCircadianLighting(new Date(2026, 5, 15, 12, 0, 0), 'night');
+  assert.equal(forcedNight.ambient, NIGHT_AMBIENT_FLOOR);
+  assert.equal(forcedNight.lumeIntensity, 1);
+
+  const forcedDay = computeCircadianLighting(new Date(2026, 5, 15, 23, 0, 0), 'day');
+  assert.equal(forcedDay.ambient, 1.0);
+  assert.equal(forcedDay.lumeIntensity, 0);
+});
+

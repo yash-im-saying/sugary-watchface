@@ -14,16 +14,21 @@ import {
   CALENDAR_GEOMETRY,
   GearId,
   MovementState,
+  LightingMode,
+  CircadianLighting,
   computeMovementState,
+  computeCircadianLighting,
 } from './kinematics';
-import { createOffscreenCanvas, createProceduralTextures, drawSlottedScrew } from './textures';
+import { createProceduralTextures, drawSlottedScrew } from './textures';
 import { GearSpriteCache, buildGearSpriteCache } from './gears';
-import { MovementSprites, buildMovementSprites } from './bridges';
+import { HandSprite, MovementSprites, buildMovementSprites } from './bridges';
 
 export type CutawayMode = 'semi-open' | 'full-skeleton';
+export type { LightingMode };
 
 export interface EngineCallbacks {
   onCutawayChange?: (mode: CutawayMode) => void;
+  onLightingChange?: (mode: LightingMode) => void;
 }
 
 export class Caliber3255Engine {
@@ -40,13 +45,22 @@ export class Caliber3255Engine {
   private cx = 0;
   private cy = 0;
   private spritePxPerUnit = 1;
+  private isReady = false;
+  private resizeObserver: ResizeObserver | null = null;
 
-  private backdropCanvas: HTMLCanvasElement | null = null;
   private gearSprites: GearSpriteCache | null = null;
   private movementSprites: MovementSprites | null = null;
 
   private cutawayMode: CutawayMode = 'semi-open';
   private cutawayBlend = 0; // 0 = semi-open, 1 = full-skeleton
+
+  private lightingMode: LightingMode = 'auto';
+  private currentLighting: CircadianLighting = {
+    ambient: 1,
+    warmth: 0,
+    moonCoolness: 0,
+    lumeIntensity: 0,
+  };
 
   // Mouse-responsive studio light angle (falls back to slow ambient drift when idle)
   private lightAngle = -2.35;
@@ -69,7 +83,7 @@ export class Caliber3255Engine {
     this.ctx = ctx;
     this.callbacks = callbacks;
 
-    // Parse optional hidden ?time=ISO parameter for testing midnight snap
+    // Parse optional hidden query parameters (?time=ISO, ?mode=full-skeleton, ?lighting=day|night)
     if (typeof window !== 'undefined' && window.location && window.location.search) {
       const params = new URLSearchParams(window.location.search);
       const timeParam = params.get('time');
@@ -84,15 +98,37 @@ export class Caliber3255Engine {
         this.cutawayMode = 'full-skeleton';
         this.cutawayBlend = 1;
       }
+      const lightingParam = params.get('lighting');
+      if (lightingParam === 'day' || lightingParam === 'night' || lightingParam === 'auto') {
+        this.lightingMode = lightingParam;
+      }
     }
+
+    // Initialize circadian lighting immediately to match local time / override (zero flash on load)
+    this.currentLighting = computeCircadianLighting(
+      new Date(Date.now() + this.timeOffsetMs),
+      this.lightingMode,
+    );
 
     this.handleResize = this.handleResize.bind(this);
     this.handlePointerMove = this.handlePointerMove.bind(this);
     this.tick = this.tick.bind(this);
 
+    // Safe initial resize (handles 0x0 Sucrose mount gracefully without throwing)
     this.resize(true);
     window.addEventListener('resize', this.handleResize, { passive: true });
     window.addEventListener('pointermove', this.handlePointerMove, { passive: true });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      try {
+        this.resizeObserver = new ResizeObserver(() => {
+          if (!this.destroyed) this.resize(false);
+        });
+        this.resizeObserver.observe(this.canvas);
+      } catch {
+        this.resizeObserver = null;
+      }
+    }
   }
 
   public start(): void {
@@ -110,6 +146,14 @@ export class Caliber3255Engine {
     if (this.timeoutId !== null) {
       clearTimeout(this.timeoutId);
       this.timeoutId = null;
+    }
+    if (this.resizeObserver) {
+      try {
+        this.resizeObserver.disconnect();
+      } catch {
+        // ignore observer disconnect error on teardown
+      }
+      this.resizeObserver = null;
     }
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointermove', this.handlePointerMove);
@@ -131,6 +175,23 @@ export class Caliber3255Engine {
     return next;
   }
 
+  public getLightingMode(): LightingMode {
+    return this.lightingMode;
+  }
+
+  public setLightingMode(mode: LightingMode): void {
+    this.lightingMode = mode;
+    this.callbacks.onLightingChange?.(mode);
+  }
+
+  public cycleLightingMode(): LightingMode {
+    const order: LightingMode[] = ['auto', 'day', 'night'];
+    const idx = order.indexOf(this.lightingMode);
+    const next = order[(idx + 1) % order.length];
+    this.setLightingMode(next);
+    return next;
+  }
+
   private handleResize(): void {
     this.resize(false);
   }
@@ -146,73 +207,90 @@ export class Caliber3255Engine {
   }
 
   private resize(forceRebuild: boolean): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const cssW = Math.max(320, Math.round(rect.width || window.innerWidth));
-    const cssH = Math.max(240, Math.round(rect.height || window.innerHeight));
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    if (this.destroyed) return;
+    try {
+      const rect = this.canvas.getBoundingClientRect();
+      const rawW = rect.width || window.innerWidth || 0;
+      const rawH = rect.height || window.innerHeight || 0;
 
-    this.width = cssW;
-    this.height = cssH;
-    this.dpr = dpr;
-    this.canvas.width = Math.round(cssW * dpr);
-    this.canvas.height = Math.round(cssH * dpr);
+      // Gracefully defer initialization if Sucrose/WebView2 mounts with 0x0 initial dimensions
+      if (rawW < 2 || rawH < 2) {
+        this.isReady = false;
+        return;
+      }
 
-    this.cx = cssW * 0.5;
-    this.cy = cssH * 0.5;
+      const cssW = Math.round(rawW);
+      const cssH = Math.round(rawH);
+      // Cap DPR at 1.5x to prevent WebView2/CefSharp GPU VRAM spikes on high-DPI displays
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
-    // Generous dark obsidian margin so desktop icons remain crisp and readable at 2560x1440
-    const targetDiameter = Math.min(cssH * 0.76, cssW * 0.66);
-    this.scale = targetDiameter / (MOVEMENT_RADIUS * 2);
+      const targetW = Math.max(2, Math.round(cssW * dpr));
+      const targetH = Math.max(2, Math.round(cssH * dpr));
 
-    this.buildBackdrop();
+      this.width = cssW;
+      this.height = cssH;
+      this.dpr = dpr;
+      if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+        this.canvas.width = targetW;
+        this.canvas.height = targetH;
+      }
 
-    // Rebuild cached offscreen movement sprites only when pixel density changes materially
-    const desiredPxPerUnit = Math.max(0.85, Math.min(2.4, this.scale * dpr));
-    if (
-      forceRebuild ||
-      !this.gearSprites ||
-      !this.movementSprites ||
-      Math.abs(desiredPxPerUnit - this.spritePxPerUnit) / this.spritePxPerUnit > 0.18
-    ) {
-      this.spritePxPerUnit = desiredPxPerUnit;
-      const texSize = desiredPxPerUnit > 1.35 ? 768 : 512;
-      const textures = createProceduralTextures(texSize);
-      this.gearSprites = buildGearSpriteCache(desiredPxPerUnit);
-      this.movementSprites = buildMovementSprites(textures, desiredPxPerUnit);
+      this.cx = cssW * 0.5;
+      this.cy = cssH * 0.5;
+
+      // Generous dark obsidian margin so desktop icons remain crisp and readable at 2560x1440
+      const targetDiameter = Math.min(cssH * 0.76, cssW * 0.66);
+      this.scale = targetDiameter / (MOVEMENT_RADIUS * 2);
+
+      // Keep offscreen watch sprites tightly sized to the watch radius (capped at 1.5 px/unit)
+      const desiredPxPerUnit = Math.max(0.75, Math.min(1.5, this.scale * dpr));
+      if (
+        forceRebuild ||
+        !this.gearSprites ||
+        !this.movementSprites ||
+        Math.abs(desiredPxPerUnit - this.spritePxPerUnit) / this.spritePxPerUnit > 0.18
+      ) {
+        this.spritePxPerUnit = desiredPxPerUnit;
+        const textures = createProceduralTextures(512);
+        this.gearSprites = buildGearSpriteCache(desiredPxPerUnit);
+        this.movementSprites = buildMovementSprites(textures, desiredPxPerUnit);
+      }
+
+      this.isReady = true;
+    } catch {
+      this.isReady = false;
     }
   }
 
   /**
-   * Deep obsidian matte-vignette background (#08090B to #121418).
+   * Direct GPU radial vignette backdrop (#08090B to #121418 in day, dimming smoothly
+   * to atmospheric low-ambient moonlight at night) — zero offscreen full-screen VRAM!
    */
-  private buildBackdrop(): void {
+  private drawBackdrop(ctx: CanvasRenderingContext2D, lighting: CircadianLighting): void {
     const w = this.canvas.width;
     const h = this.canvas.height;
-    const bg = createOffscreenCanvas(w, h);
-    const ctx = bg.getContext('2d')!;
-
     const rMax = Math.hypot(w, h) * 0.56;
+    const a = lighting.ambient;
+    const cool = lighting.moonCoolness;
+
+    const c0r = Math.round(7 + 11 * a);
+    const c0g = Math.round(9 + 11 * a + 2 * cool);
+    const c0b = Math.round(13 + 11 * a + 5 * cool);
+
+    const c1r = Math.round(5 + 8 * a);
+    const c1g = Math.round(6 + 9 * a + 1 * cool);
+    const c1b = Math.round(8 + 11 * a + 3 * cool);
+
+    const c2r = Math.round(3 + 5 * a);
+    const c2g = Math.round(4 + 5 * a);
+    const c2b = Math.round(5 + 6 * a + 2 * cool);
+
     const grad = ctx.createRadialGradient(w * 0.5, h * 0.48, rMax * 0.04, w * 0.5, h * 0.5, rMax);
-    grad.addColorStop(0.0, '#121418');
-    grad.addColorStop(0.38, '#0D0F13');
-    grad.addColorStop(0.75, '#090A0D');
-    grad.addColorStop(1.0, '#08090B');
+    grad.addColorStop(0.0, `rgb(${c0r}, ${c0g}, ${c0b})`);
+    grad.addColorStop(0.45, `rgb(${c1r}, ${c1g}, ${c1b})`);
+    grad.addColorStop(1.0, `rgb(${c2r}, ${c2g}, ${c2b})`);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
-
-    // Extremely subtle matte micro-grain vignette so 1440p dark gradients never band
-    const img = ctx.getImageData(0, 0, w, h);
-    const data = img.data;
-    let seed = 133742;
-    for (let i = 0; i < data.length; i += 4) {
-      seed = (seed * 1664525 + 1013904223) | 0;
-      const n = ((seed >>> 24) & 3) - 1; // -1..+2 micro-dither
-      data[i] = Math.max(0, Math.min(255, data[i] + n));
-      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
-      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
-    }
-    ctx.putImageData(img, 0, 0);
-    this.backdropCanvas = bg;
   }
 
   private tick(nowMs: number): void {
@@ -221,32 +299,52 @@ export class Caliber3255Engine {
     const dt = Math.min(0.1, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
 
-    // Smoothly transition bridge cutaway state
-    const targetBlend = this.cutawayMode === 'full-skeleton' ? 1 : 0;
-    const blendStep = 1 - Math.exp(-dt * 14);
-    this.cutawayBlend += (targetBlend - this.cutawayBlend) * blendStep;
-    if (Math.abs(targetBlend - this.cutawayBlend) < 0.004) {
-      this.cutawayBlend = targetBlend;
+    // If Sucrose mounted initially at 0x0, retry resize safely until non-zero bounds arrive
+    if (!this.isReady) {
+      this.resize(true);
     }
 
-    // Slow ambient studio light drift when mouse is idle (> 3.2s)
-    if (nowMs - this.lastPointerMoveMs > 3200) {
-      const ambientPhase = nowMs * 0.00022;
-      this.targetLightAngle = -2.35 + Math.sin(ambientPhase) * 0.42;
-      this.targetLightElevation = 0.34 + Math.cos(ambientPhase * 0.7) * 0.1;
+    if (this.isReady) {
+      // Smoothly transition bridge cutaway state
+      const targetBlend = this.cutawayMode === 'full-skeleton' ? 1 : 0;
+      const blendStep = 1 - Math.exp(-dt * 14);
+      this.cutawayBlend += (targetBlend - this.cutawayBlend) * blendStep;
+      if (Math.abs(targetBlend - this.cutawayBlend) < 0.004) {
+        this.cutawayBlend = targetBlend;
+      }
+
+      // Smoothly interpolate circadian lighting curve (instantaneous on system time, silky on manual toggle)
+      const currentDate = new Date(Date.now() + this.timeOffsetMs);
+      const targetLight = computeCircadianLighting(currentDate, this.lightingMode);
+      const litStep = 1 - Math.exp(-dt * 8.5);
+      this.currentLighting = {
+        ambient: this.currentLighting.ambient + (targetLight.ambient - this.currentLighting.ambient) * litStep,
+        warmth: this.currentLighting.warmth + (targetLight.warmth - this.currentLighting.warmth) * litStep,
+        moonCoolness: this.currentLighting.moonCoolness + (targetLight.moonCoolness - this.currentLighting.moonCoolness) * litStep,
+        lumeIntensity: this.currentLighting.lumeIntensity + (targetLight.lumeIntensity - this.currentLighting.lumeIntensity) * litStep,
+      };
+      if (Math.abs(targetLight.ambient - this.currentLighting.ambient) < 0.002) {
+        this.currentLighting = targetLight;
+      }
+
+      // Slow ambient studio light drift when mouse is idle (> 3.2s)
+      if (nowMs - this.lastPointerMoveMs > 3200) {
+        const ambientPhase = nowMs * 0.00022;
+        this.targetLightAngle = -2.35 + Math.sin(ambientPhase) * 0.42;
+        this.targetLightElevation = 0.34 + Math.cos(ambientPhase * 0.7) * 0.1;
+      }
+
+      // Smooth angular interpolation for studio light sheen
+      let dA = this.targetLightAngle - this.lightAngle;
+      while (dA > Math.PI) dA -= Math.PI * 2;
+      while (dA < -Math.PI) dA += Math.PI * 2;
+      const lightLerp = 1 - Math.exp(-dt * 3.5);
+      this.lightAngle += dA * lightLerp;
+      this.lightElevation += (this.targetLightElevation - this.lightElevation) * lightLerp;
+
+      const state = computeMovementState(currentDate);
+      this.renderFrame(state, this.currentLighting);
     }
-
-    // Smooth angular interpolation for studio light sheen
-    let dA = this.targetLightAngle - this.lightAngle;
-    while (dA > Math.PI) dA -= Math.PI * 2;
-    while (dA < -Math.PI) dA += Math.PI * 2;
-    const lightLerp = 1 - Math.exp(-dt * 3.5);
-    this.lightAngle += dA * lightLerp;
-    this.lightElevation += (this.targetLightElevation - this.lightElevation) * lightLerp;
-
-    const currentDate = new Date(Date.now() + this.timeOffsetMs);
-    const state = computeMovementState(currentDate);
-    this.renderFrame(state);
 
     const frameCost = performance.now() - frameStart;
     if (frameCost > 14) {
@@ -263,20 +361,15 @@ export class Caliber3255Engine {
     }
   }
 
-  private renderFrame(state: MovementState): void {
+  private renderFrame(state: MovementState, lighting: CircadianLighting): void {
     const ctx = this.ctx;
     const gears = this.gearSprites;
     const sprites = this.movementSprites;
-    if (!gears || !sprites) return;
+    if (!gears || !sprites || this.canvas.width < 2 || this.canvas.height < 2) return;
 
-    // 1. Matte obsidian vignette backdrop (native pixel copy)
+    // 1. Matte obsidian vignette backdrop (direct GPU radial gradient — zero offscreen VRAM)
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (this.backdropCanvas) {
-      ctx.drawImage(this.backdropCanvas, 0, 0);
-    } else {
-      ctx.fillStyle = '#08090B';
-      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    }
+    this.drawBackdrop(ctx, lighting);
 
     // Enter normalized movement coordinate system (centered at (0,0), outer bezel radius = 500)
     const totalScale = this.scale * this.dpr;
@@ -322,7 +415,6 @@ export class Caliber3255Engine {
     this.drawCalendarDrivingFinger(ctx, state);
 
     // 7. Exposed Concentric Rotary Day & Date Rings + Ruby-Tipped Jumper Springs
-    // Soft ambient shadow ring beneath the champagne calendar rings (zero runtime blur)
     ctx.save();
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
     ctx.lineWidth = 10;
@@ -376,15 +468,22 @@ export class Caliber3255Engine {
       ctx.restore();
     }
 
-    // Sculpted horizontal Caliber 3255 traverse Balance Bridge across 6 o'clock + deep cast shadow
+    // Tightly-sized horizontal Caliber 3255 traverse Balance Bridge across 6 o'clock + cast shadow
+    const bb = sprites.balanceBridge;
     ctx.drawImage(
-      sprites.balanceBridgeShadow,
-      fullOff + shX * 1.45,
-      fullOff + shY * 1.45,
-      fullSize,
-      fullSize,
+      bb.shadowCanvas,
+      bb.centerX - bb.halfW + shX * 1.45,
+      bb.centerY - bb.halfH + shY * 1.45,
+      bb.halfW * 2,
+      bb.halfH * 2,
     );
-    ctx.drawImage(sprites.balanceBridge, fullOff, fullOff, fullSize, fullSize);
+    ctx.drawImage(
+      bb.canvas,
+      bb.centerX - bb.halfW,
+      bb.centerY - bb.halfH,
+      bb.halfW * 2,
+      bb.halfH * 2,
+    );
 
     // Gold-framed 12 o'clock Day Arc & 3 o'clock Date Reading Apertures + applied baton indices
     ctx.drawImage(sprites.apertureFrames, fullOff, fullOff, fullSize, fullSize);
@@ -392,16 +491,22 @@ export class Caliber3255Engine {
     // 9. Subtle Realistic Glass Cyclops Lens Magnification Distortion (1.15x) at 3 o'clock Date Aperture
     this.drawCyclopsMagnifier(ctx, state, sprites);
 
-    // 10. Polished 18k Yellow Gold Baton Hands (Hour, Minute, Center Seconds) + deep pre-baked soft shadows
-    const handSize = sprites.handHalfSize * 2;
-    const handOff = -sprites.handHalfSize;
+    // 10. Circadian Ambient Dimming on Movement & Bezel (smooth Day -> Evening -> ~38% Night -> Dawn)
+    this.drawCircadianMovementAtmosphere(ctx, lighting);
 
-    this.drawHand(ctx, sprites.hourHand, sprites.hourHandShadow, state.hands.hour, handOff, handSize, shX * 2.1, shY * 2.1);
-    this.drawHand(ctx, sprites.minuteHand, sprites.minuteHandShadow, state.hands.minute, handOff, handSize, shX * 2.6, shY * 2.6);
-    this.drawHand(ctx, sprites.secondHand, sprites.secondHandShadow, state.hands.second, handOff, handSize, shX * 3.1, shY * 3.1);
+    // 11. Subtle Physical Radium-Green Light-Spill on Dial & Gears IMMEDIATELY UNDER the glowing hands & markers
+    if (lighting.lumeIntensity > 0.005) {
+      this.drawRadiumDialLightSpill(ctx, state, sprites, lighting.lumeIntensity);
+      this.drawRadiumMarkerGlow(ctx, lighting.lumeIntensity);
+    }
 
-    // 11. Subtle Dynamic Metallic Light-Sheen & Sapphire Crystal Dome Reflection
-    this.drawDynamicLightSheen(ctx);
+    // 12. Polished 18k Yellow Gold Baton Hands (with circadian metal dimming & radium-green lume glow)
+    this.drawHand(ctx, sprites.hourHand, state.hands.hour, shX * 2.1, shY * 2.1, lighting);
+    this.drawHand(ctx, sprites.minuteHand, state.hands.minute, shX * 2.6, shY * 2.6, lighting);
+    this.drawHand(ctx, sprites.secondHand, state.hands.second, shX * 3.1, shY * 3.1, lighting);
+
+    // 13. Subtle Dynamic Metallic Light-Sheen, Fluted Specular Hotspots & Sapphire Crystal Reflection
+    this.drawDynamicLightSheen(ctx, lighting);
   }
 
   private drawGear(
@@ -439,23 +544,317 @@ export class Caliber3255Engine {
 
   private drawHand(
     ctx: CanvasRenderingContext2D,
-    sprite: HTMLCanvasElement,
-    shadowSprite: HTMLCanvasElement,
+    hand: HandSprite,
     angle: number,
-    offset: number,
-    size: number,
     shX: number,
     shY: number,
+    lighting: CircadianLighting,
   ): void {
+    // 1. Tightly-sized pre-baked soft drop shadow
     ctx.save();
     ctx.translate(shX, shY);
     ctx.rotate(angle);
-    ctx.drawImage(shadowSprite, offset, offset, size, size);
+    ctx.drawImage(hand.shadowCanvas, -hand.originX, -hand.originY, hand.width, hand.height);
     ctx.restore();
 
+    // 2. Faceted 18k yellow gold hand body
     ctx.save();
     ctx.rotate(angle);
-    ctx.drawImage(sprite, offset, offset, size, size);
+    ctx.drawImage(hand.canvas, -hand.originX, -hand.originY, hand.width, hand.height);
+
+    // 3. Match gold hand metal brightness to circadian ambient level so hands never look pasted on at night
+    const dimAlpha = (1 - lighting.ambient) * 0.88;
+    if (dimAlpha > 0.005) {
+      ctx.fillStyle = `rgba(6, 10, 18, ${dimAlpha.toFixed(3)})`;
+      if (hand.pipX !== undefined) {
+        ctx.beginPath();
+        ctx.moveTo(-hand.tail, -3.4);
+        ctx.lineTo(0, -3.2);
+        ctx.lineTo(hand.length, -1.0);
+        ctx.lineTo(hand.length, 1.0);
+        ctx.lineTo(0, 3.2);
+        ctx.lineTo(-hand.tail, 3.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-hand.tail + 12, 0, 9.8, 0, Math.PI * 2);
+        ctx.arc(0, 0, 10.6, 0, Math.PI * 2);
+        ctx.arc(hand.pipX, 0, 8.0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(-hand.tail - 1.5, -hand.baseHalfW * 0.74 - 1);
+        ctx.lineTo(0, -hand.baseHalfW - 1);
+        ctx.lineTo(hand.length - 10, -hand.tipHalfW - 1);
+        ctx.lineTo(hand.length + 1.5, 0);
+        ctx.lineTo(hand.length - 10, hand.tipHalfW + 1);
+        ctx.lineTo(0, hand.baseHalfW + 1);
+        ctx.lineTo(-hand.tail - 1.5, hand.baseHalfW * 0.74 + 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(0, 0, hand.baseHalfW * 1.52, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 4. Soft Vintage Radium-Green Photoluminescent Hand Glow (#C5F5A4 core + #66CC66 bloom)
+    const lume = lighting.lumeIntensity;
+    if (lume > 0.005) {
+      ctx.save();
+      ctx.shadowColor = `rgba(102, 204, 102, ${(0.88 * lume).toFixed(3)})`;
+      ctx.shadowBlur = 11 * lume;
+
+      if (hand.pipX !== undefined) {
+        // Seconds lollipop radium pip
+        const pipGrad = ctx.createRadialGradient(hand.pipX, 0, 0.4, hand.pipX, 0, 5.4);
+        pipGrad.addColorStop(0.0, `rgba(232, 255, 214, ${(0.98 * lume).toFixed(3)})`);
+        pipGrad.addColorStop(0.55, `rgba(197, 245, 164, ${(0.96 * lume).toFixed(3)})`);
+        pipGrad.addColorStop(1.0, `rgba(102, 204, 102, ${(0.86 * lume).toFixed(3)})`);
+        ctx.fillStyle = pipGrad;
+        ctx.beginPath();
+        ctx.arc(hand.pipX, 0, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Hour / Minute vintage radium baton inlay
+        const w = hand.lumeHalfW;
+        const coreGrad = ctx.createLinearGradient(hand.lumeStart, -w, hand.lumeStart, w);
+        coreGrad.addColorStop(0.0, `rgba(140, 224, 124, ${(0.92 * lume).toFixed(3)})`);
+        coreGrad.addColorStop(0.5, `rgba(197, 245, 164, ${(0.98 * lume).toFixed(3)})`);
+        coreGrad.addColorStop(1.0, `rgba(140, 224, 124, ${(0.92 * lume).toFixed(3)})`);
+        ctx.fillStyle = coreGrad;
+        ctx.beginPath();
+        ctx.roundRect(hand.lumeStart, -w, hand.lumeEnd - hand.lumeStart, w * 2, w * 0.55);
+        ctx.fill();
+
+        // Crisp luminous #E5FFD2 vintage radium center spine
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = `rgba(229, 255, 210, ${(0.62 * lume).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(
+          hand.lumeStart + 2.5,
+          -w * 0.36,
+          hand.lumeEnd - hand.lumeStart - 5,
+          w * 0.72,
+          w * 0.35,
+        );
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Applies circadian dimming (~38% atmospheric moonlight at night so every gear tooth
+   * and 904L steel chamfer remains visible) plus golden evening warmth & cool moonlight rim.
+   */
+  private drawCircadianMovementAtmosphere(
+    ctx: CanvasRenderingContext2D,
+    lighting: CircadianLighting,
+  ): void {
+    const rBezelOut = CALENDAR_GEOMETRY.bezelOuterRadius + 4;
+    const dimStrength = 1 - lighting.ambient; // 0 in day, 0.62 at night (~38% remaining brightness)
+    if (dimStrength < 0.002 && lighting.warmth < 0.005) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, rBezelOut, 0, Math.PI * 2);
+    ctx.clip();
+
+    // 1. Unified ambient attenuation veil (tinted subtly cool midnight-slate at night)
+    if (dimStrength > 0.002) {
+      const cool = lighting.moonCoolness;
+      const r = Math.round(8 - 3 * cool);
+      const g = Math.round(10 + 1 * cool);
+      const b = Math.round(14 + 12 * cool);
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(dimStrength * 0.95).toFixed(3)})`;
+      ctx.fillRect(-rBezelOut, -rBezelOut, rBezelOut * 2, rBezelOut * 2);
+    }
+
+    // 2. Evening / Dawn warm golden-hour studio specular wash
+    if (lighting.warmth > 0.005) {
+      const lx = Math.cos(this.lightAngle) * rBezelOut * 0.75;
+      const ly = Math.sin(this.lightAngle) * rBezelOut * 0.75;
+      const warmGrad = ctx.createRadialGradient(lx, ly, 40, 0, 0, rBezelOut * 1.15);
+      warmGrad.addColorStop(0.0, `rgba(255, 198, 118, ${(0.18 * lighting.warmth).toFixed(3)})`);
+      warmGrad.addColorStop(0.55, `rgba(235, 158, 72, ${(0.07 * lighting.warmth).toFixed(3)})`);
+      warmGrad.addColorStop(1.0, 'rgba(180, 108, 42, 0.0)');
+      ctx.fillStyle = warmGrad;
+      ctx.fillRect(-rBezelOut, -rBezelOut, rBezelOut * 2, rBezelOut * 2);
+    }
+
+    // 3. Subtle cool moonlight directional catch-light at night so steel bevels & gears stay sculptural
+    if (lighting.moonCoolness > 0.01) {
+      const lx = Math.cos(this.lightAngle) * rBezelOut * 0.8;
+      const ly = Math.sin(this.lightAngle) * rBezelOut * 0.8;
+      const moonGrad = ctx.createRadialGradient(lx, ly, 24, lx * 0.35, ly * 0.35, rBezelOut * 1.05);
+      moonGrad.addColorStop(0.0, `rgba(178, 208, 245, ${(0.11 * lighting.moonCoolness).toFixed(3)})`);
+      moonGrad.addColorStop(0.55, `rgba(130, 166, 212, ${(0.04 * lighting.moonCoolness).toFixed(3)})`);
+      moonGrad.addColorStop(1.0, 'rgba(80, 112, 160, 0.0)');
+      ctx.fillStyle = moonGrad;
+      ctx.fillRect(-rBezelOut, -rBezelOut, rBezelOut * 2, rBezelOut * 2);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Subtle physical green photoluminescent light-spill reflected onto the dimmed dial,
+   * bridges, and spinning gears immediately underneath the glowing radium hands & markers.
+   * Rendered strictly with soft radial gradients (zero ctx.filter blur).
+   */
+  private drawRadiumDialLightSpill(
+    ctx: CanvasRenderingContext2D,
+    state: MovementState,
+    sprites: MovementSprites,
+    lume: number,
+  ): void {
+    const rDial = CALENDAR_GEOMETRY.bezelInnerRadius;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, rDial, 0, Math.PI * 2);
+    ctx.clip();
+
+    const paintLinearSpill = (
+      angle: number,
+      startR: number,
+      endR: number,
+      radiusY: number,
+      peakAlpha: number,
+    ) => {
+      const midR = (startR + endR) * 0.5;
+      const halfLen = (endR - startR) * 0.5 + radiusY * 0.45;
+      ctx.save();
+      ctx.rotate(angle);
+      ctx.translate(midR, 0);
+      ctx.scale(halfLen / radiusY, 1);
+      const g = ctx.createRadialGradient(0, 0, radiusY * 0.08, 0, 0, radiusY);
+      g.addColorStop(0.0, `rgba(102, 204, 102, ${(peakAlpha * lume).toFixed(3)})`);
+      g.addColorStop(0.42, `rgba(102, 204, 102, ${(peakAlpha * 0.42 * lume).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(102, 204, 102, 0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, radiusY, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    // Soft green reflection pools cast onto gears & bridges under Hour & Minute hands
+    paintLinearSpill(
+      state.hands.hour,
+      sprites.hourHand.lumeStart,
+      sprites.hourHand.lumeEnd,
+      46,
+      0.17,
+    );
+    paintLinearSpill(
+      state.hands.minute,
+      sprites.minuteHand.lumeStart,
+      sprites.minuteHand.lumeEnd,
+      42,
+      0.16,
+    );
+
+    // Localized soft green spill beneath the sweeping Seconds lollipop pip
+    const pipX = sprites.secondHand.pipX ?? 282;
+    ctx.save();
+    ctx.rotate(state.hands.second);
+    const pipSpill = ctx.createRadialGradient(pipX, 0, 2, pipX, 0, 34);
+    pipSpill.addColorStop(0.0, `rgba(102, 204, 102, ${(0.18 * lume).toFixed(3)})`);
+    pipSpill.addColorStop(0.48, `rgba(102, 204, 102, ${(0.06 * lume).toFixed(3)})`);
+    pipSpill.addColorStop(1.0, 'rgba(102, 204, 102, 0.0)');
+    ctx.fillStyle = pipSpill;
+    ctx.beginPath();
+    ctx.arc(pipX, 0, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Delicate green light-spill along the rehaut & chapter ring around all 12 glowing hour indices
+    for (let h = 0; h < 12; h++) {
+      const a = -Math.PI / 2 + (h / 12) * Math.PI * 2;
+      const rMarker = h === 0 || h === 3 ? 416 : 408;
+      const mx = Math.cos(a) * rMarker;
+      const my = Math.sin(a) * rMarker;
+      const haloR = h === 0 ? 30 : 28;
+      const g = ctx.createRadialGradient(mx, my, 2, mx, my, haloR);
+      g.addColorStop(0.0, `rgba(102, 204, 102, ${(0.18 * lume).toFixed(3)})`);
+      g.addColorStop(0.5, `rgba(102, 204, 102, ${(0.06 * lume).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(102, 204, 102, 0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(mx, my, haloR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Photoluminescent vintage radium-green glow (#C5F5A4 core + soft #66CC66 bloom)
+   * on all 12 hour markers and the 12 o'clock coronet marker.
+   */
+  private drawRadiumMarkerGlow(ctx: CanvasRenderingContext2D, lume: number): void {
+    const rRehautIn = 429;
+    ctx.save();
+    ctx.shadowColor = `rgba(102, 204, 102, ${(0.92 * lume).toFixed(3)})`;
+    ctx.shadowBlur = 10 * lume;
+
+    for (let h = 0; h < 12; h++) {
+      const a = -Math.PI / 2 + (h / 12) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+
+      if (h === 0) {
+        // 12 o'clock coronet vintage radium glow (luminous coronet jewel base + subtle tips bloom)
+        ctx.translate(417.5, 0);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillStyle = `rgba(197, 245, 164, ${(0.96 * lume).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 4.3, 4.2, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const tips: [number, number][] = [
+          [-9.5, -4.5],
+          [-4.5, -7.5],
+          [0, -9.5],
+          [4.5, -7.5],
+          [9.5, -4.5],
+        ];
+        for (const [tx, ty] of tips) {
+          ctx.beginPath();
+          ctx.arc(tx, ty, 1.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (h === 3) {
+        ctx.fillStyle = `rgba(197, 245, 164, ${(0.95 * lume).toFixed(3)})`;
+        ctx.fillRect(411.8, -1.4, 9.4, 2.8);
+      } else {
+        const isMajor = h === 6 || h === 9;
+        const len = isMajor ? 33 : 27;
+        const halfW = isMajor ? 5.6 : 4.6;
+        const xEnd = rRehautIn - 5;
+        const xStart = xEnd - len;
+        const lumePad = 3.2;
+        const lumeHalfW = halfW * 0.48;
+
+        ctx.fillStyle = `rgba(197, 245, 164, ${(0.96 * lume).toFixed(3)})`;
+        ctx.fillRect(xStart + lumePad, -lumeHalfW, len - lumePad * 2, lumeHalfW * 2);
+
+        // Soft bright radium center line
+        ctx.fillStyle = `rgba(232, 255, 214, ${(0.65 * lume).toFixed(3)})`;
+        ctx.fillRect(
+          xStart + lumePad + 1.5,
+          -lumeHalfW * 0.42,
+          len - lumePad * 2 - 3,
+          lumeHalfW * 0.84,
+        );
+      }
+
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -943,13 +1342,22 @@ export class Caliber3255Engine {
 
   /**
    * Subtle, unobtrusive metallic light-sheen sweep + dynamic per-flute 3D bezel
-   * specular hotspots that respond gently to mouse/ambient light angle.
+   * specular hotspots that respond gently to mouse/ambient light angle and circadian warmth.
    */
-  private drawDynamicLightSheen(ctx: CanvasRenderingContext2D): void {
+  private drawDynamicLightSheen(
+    ctx: CanvasRenderingContext2D,
+    lighting: CircadianLighting,
+  ): void {
     const rBezelOut = CALENDAR_GEOMETRY.bezelOuterRadius;
     const rBezelIn = CALENDAR_GEOMETRY.bezelInnerRadius;
     const lx = Math.cos(this.lightAngle) * rBezelOut;
     const ly = Math.sin(this.lightAngle) * rBezelOut;
+    const intensityScale = 0.45 + 0.55 * lighting.ambient;
+
+    // Specular color shifts slightly warmer amber in evening & cooler champagne-silver at night
+    const sr = Math.round(255 - 26 * lighting.moonCoolness);
+    const sg = Math.round(252 - 18 * lighting.warmth - 16 * lighting.moonCoolness);
+    const sb = Math.round(230 - 52 * lighting.warmth + 20 * lighting.moonCoolness);
 
     ctx.save();
 
@@ -965,13 +1373,13 @@ export class Caliber3255Engine {
       const aPeak = a0 + fluteStep * 0.5;
       const a1 = a0 + fluteStep;
 
-      // Left sloped facet specular hit
       const nL = a0 + fluteStep * 0.25 - 1.02;
       const hitL =
-        Math.pow(Math.max(0, Math.cos(nL - keyA)), 9) * 0.44 +
-        Math.pow(Math.max(0, Math.cos(nL - bounceA)), 10) * 0.22;
-      if (hitL > 0.03) {
-        ctx.fillStyle = `rgba(255, 252, 230, ${hitL.toFixed(3)})`;
+        (Math.pow(Math.max(0, Math.cos(nL - keyA)), 9) * 0.44 +
+          Math.pow(Math.max(0, Math.cos(nL - bounceA)), 10) * 0.22) *
+        intensityScale;
+      if (hitL > 0.025) {
+        ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${hitL.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(0, 0, rBezelOut - 1.5, a0, aPeak, false);
         ctx.arc(0, 0, rBezelIn + 1.5, aPeak, a0, true);
@@ -979,13 +1387,13 @@ export class Caliber3255Engine {
         ctx.fill();
       }
 
-      // Right sloped facet specular hit
       const nR = aPeak + fluteStep * 0.25 + 1.02;
       const hitR =
-        Math.pow(Math.max(0, Math.cos(nR - keyA)), 9) * 0.44 +
-        Math.pow(Math.max(0, Math.cos(nR - bounceA)), 10) * 0.22;
-      if (hitR > 0.03) {
-        ctx.fillStyle = `rgba(255, 252, 230, ${hitR.toFixed(3)})`;
+        (Math.pow(Math.max(0, Math.cos(nR - keyA)), 9) * 0.44 +
+          Math.pow(Math.max(0, Math.cos(nR - bounceA)), 10) * 0.22) *
+        intensityScale;
+      if (hitR > 0.025) {
+        ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${hitR.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(0, 0, rBezelOut - 1.5, aPeak, a1, false);
         ctx.arc(0, 0, rBezelIn + 1.5, a1, aPeak, true);
@@ -1008,11 +1416,11 @@ export class Caliber3255Engine {
       -lx * 0.85,
       -ly * 0.85,
     );
-    sweepGrad.addColorStop(0.0, 'rgba(232, 242, 255, 0.06)');
-    sweepGrad.addColorStop(0.28, 'rgba(232, 242, 255, 0.02)');
+    sweepGrad.addColorStop(0.0, `rgba(232, 242, 255, ${(0.06 * intensityScale).toFixed(3)})`);
+    sweepGrad.addColorStop(0.28, `rgba(232, 242, 255, ${(0.02 * intensityScale).toFixed(3)})`);
     sweepGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.0)');
-    sweepGrad.addColorStop(0.76, 'rgba(255, 244, 214, 0.02)');
-    sweepGrad.addColorStop(1.0, 'rgba(255, 242, 206, 0.045)');
+    sweepGrad.addColorStop(0.76, `rgba(${sr}, ${sg}, ${sb}, ${(0.02 * intensityScale).toFixed(3)})`);
+    sweepGrad.addColorStop(1.0, `rgba(${sr}, ${sg}, ${sb}, ${(0.045 * intensityScale).toFixed(3)})`);
     ctx.translate(offset * 0.14, offset * 0.14);
     ctx.fillStyle = sweepGrad;
     ctx.fillRect(-rBezelIn, -rBezelIn, rBezelIn * 2, rBezelIn * 2);

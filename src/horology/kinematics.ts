@@ -606,3 +606,100 @@ export function computeMovementState(date: Date): MovementState {
     },
   };
 }
+
+export type LightingMode = 'auto' | 'day' | 'night';
+
+export interface CircadianLighting {
+  /** Ambient metal & backdrop luminance [0.38..1.0] (1.0 = full studio day, 0.38 = moonlight night) */
+  ambient: number;
+  /** Warm golden-hour studio specular tint [0..1] (peaks in evening & dawn transitions) */
+  warmth: number;
+  /** Cool silver-blue moonlight tint [0..1] (peaks during night) */
+  moonCoolness: number;
+  /** Vintage radium-green photoluminescent glow [0..1] (smoothly fades in below 70% ambient) */
+  lumeIntensity: number;
+}
+
+export const NIGHT_AMBIENT_FLOOR = 0.38;
+export const LUME_ACTIVATION_AMBIENT = 0.7;
+
+function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Pure deterministic circadian lighting curve derived from local system time:
+ *  - Day     (07:00–17:00): 100% crisp studio ambient, unlit vintage cream lume
+ *  - Evening (17:00–20:30): Smooth warm specular transition dimming toward night
+ *  - Night   (20:30–05:30): 38% atmospheric moonlight ambient, full radium-green glow
+ *  - Dawn    (05:30–07:00): Smooth transition back to full studio daylight
+ */
+export function computeCircadianLighting(
+  date: Date,
+  mode: LightingMode = 'auto',
+): CircadianLighting {
+  if (mode === 'day') {
+    return { ambient: 1.0, warmth: 0, moonCoolness: 0, lumeIntensity: 0 };
+  }
+  if (mode === 'night') {
+    return {
+      ambient: NIGHT_AMBIENT_FLOOR,
+      warmth: 0,
+      moonCoolness: 1,
+      lumeIntensity: 1,
+    };
+  }
+
+  const hoursOfDay =
+    date.getHours() +
+    date.getMinutes() / 60 +
+    date.getSeconds() / 3600 +
+    date.getMilliseconds() / 3600000;
+
+  let ambient = 1.0;
+  let warmth = 0.0;
+
+  if (hoursOfDay >= 7.0 && hoursOfDay < 17.0) {
+    // Full crisp studio daylight
+    ambient = 1.0;
+    warmth = 0.0;
+  } else if (hoursOfDay >= 17.0 && hoursOfDay < 20.5) {
+    // Evening transition (17:00 -> 20:30): warmer specular highlights as ambient dims
+    const u = (hoursOfDay - 17.0) / 3.5;
+    const s = smoothstep01(u);
+    ambient = 1.0 - (1.0 - NIGHT_AMBIENT_FLOOR) * s;
+    warmth = Math.sin(u * Math.PI) * 0.85;
+  } else if (hoursOfDay >= 5.5 && hoursOfDay < 7.0) {
+    // Dawn transition (05:30 -> 07:00): smooth return to crisp daylight
+    const u = (hoursOfDay - 5.5) / 1.5;
+    const s = smoothstep01(u);
+    ambient = NIGHT_AMBIENT_FLOOR + (1.0 - NIGHT_AMBIENT_FLOOR) * s;
+    warmth = Math.sin(u * Math.PI) * 0.55;
+  } else {
+    // Night (20:30 -> 05:30): atmospheric low-ambient moonlight (~38%, never pitch black)
+    ambient = NIGHT_AMBIENT_FLOOR;
+    warmth = 0.0;
+  }
+
+  // Soft radium photoluminescent glow fades in smoothly once ambient drops below 70%
+  const rawLume =
+    ambient < LUME_ACTIVATION_AMBIENT
+      ? (LUME_ACTIVATION_AMBIENT - ambient) /
+        (LUME_ACTIVATION_AMBIENT - NIGHT_AMBIENT_FLOOR)
+      : 0;
+  const lumeIntensity = smoothstep01(rawLume);
+
+  // Subtle cool moonlight tint builds as night settles in
+  const moonCoolness = smoothstep01(
+    (0.75 - ambient) / (0.75 - NIGHT_AMBIENT_FLOOR),
+  );
+
+  return {
+    ambient,
+    warmth,
+    moonCoolness,
+    lumeIntensity,
+  };
+}
+

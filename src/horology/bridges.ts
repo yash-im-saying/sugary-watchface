@@ -22,6 +22,34 @@ import {
   drawSlottedScrew,
 } from './textures';
 
+export interface HandSprite {
+  canvas: HTMLCanvasElement;
+  shadowCanvas: HTMLCanvasElement;
+  /** Pivot X inside sprite (movement units) */
+  originX: number;
+  /** Pivot Y inside sprite (movement units) */
+  originY: number;
+  width: number;
+  height: number;
+  length: number;
+  tail: number;
+  baseHalfW: number;
+  tipHalfW: number;
+  lumeStart: number;
+  lumeEnd: number;
+  lumeHalfW: number;
+  pipX?: number;
+}
+
+export interface RectSprite {
+  canvas: HTMLCanvasElement;
+  shadowCanvas: HTMLCanvasElement;
+  centerX: number;
+  centerY: number;
+  halfW: number;
+  halfH: number;
+}
+
 export interface MovementSprites {
   baseLayer: HTMLCanvasElement;
   dateRing: HTMLCanvasElement;
@@ -33,25 +61,20 @@ export interface MovementSprites {
   apertureFrames: HTMLCanvasElement;
   balanceWheel: HTMLCanvasElement;
   balanceWheelShadow: HTMLCanvasElement;
-  balanceBridge: HTMLCanvasElement;
-  balanceBridgeShadow: HTMLCanvasElement;
-  hourHand: HTMLCanvasElement;
-  hourHandShadow: HTMLCanvasElement;
-  minuteHand: HTMLCanvasElement;
-  minuteHandShadow: HTMLCanvasElement;
-  secondHand: HTMLCanvasElement;
-  secondHandShadow: HTMLCanvasElement;
-  /** Half-width in movement units of the full movement canvases (bezel, plates, rings) */
+  balanceBridge: RectSprite;
+  hourHand: HandSprite;
+  minuteHand: HandSprite;
+  secondHand: HandSprite;
+  /** Half-width in movement units of the full movement canvases (tightly fitted to bezel) */
   fullHalfSize: number;
   /** Half-width in movement units of the balance wheel sprite */
   balanceHalfSize: number;
-  /** Half-width in movement units of the hand sprites */
-  handHalfSize: number;
 }
 
-const FULL_HALF = MOVEMENT_RADIUS + 26; // 526 units (margin for bezel outer shadow)
+const FULL_HALF = MOVEMENT_RADIUS + 18; // 518 units (tightly fitted to bezel + subtle drop shadow)
 const BALANCE_HALF = ESCAPEMENT.balanceRadius + 14;
-const HAND_HALF = 435;
+const BALANCE_BRIDGE_HALF_W = 152;
+const BALANCE_BRIDGE_HALF_H = 52;
 
 const SERIF_FONT =
   '"Didot", "Bodoni MT", "Garamond", "Georgia", "Times New Roman", serif';
@@ -844,21 +867,24 @@ function renderSkeletonBridges(
 }
 
 /**
- * 5. Sculpted horizontal Caliber 3255 Balance Bridge across 6 o'clock (y = 174),
- *    rendered above the oscillating balance wheel & blue Parachrom hairspring!
+ * 5. Sculpted horizontal Caliber 3255 Balance Bridge across 6 o'clock (y = 186),
+ *    tightly sized to its bounding box to minimize GPU texture VRAM.
  */
 function renderBalanceBridge(
   textures: ProceduralTextures,
   pxPerUnit: number,
-): HTMLCanvasElement {
-  const pixelSize = Math.ceil(FULL_HALF * 2 * pxPerUnit);
-  const canvas = createOffscreenCanvas(pixelSize, pixelSize);
+): RectSprite {
+  const halfW = BALANCE_BRIDGE_HALF_W;
+  const halfH = BALANCE_BRIDGE_HALF_H;
+  const pxW = Math.max(8, Math.ceil(halfW * 2 * pxPerUnit));
+  const pxH = Math.max(8, Math.ceil(halfH * 2 * pxPerUnit));
+  const canvas = createOffscreenCanvas(pxW, pxH);
   const ctx = canvas.getContext('2d')!;
   ctx.scale(pxPerUnit, pxPerUnit);
-  ctx.translate(FULL_HALF, FULL_HALF);
+  ctx.translate(halfW, halfH);
 
-  const bx = ESCAPEMENT.balanceX; // 0
-  const by = ESCAPEMENT.balanceY; // 174
+  const bx = 0;
+  const by = 0;
 
   const traceBridge = () => {
     ctx.beginPath();
@@ -878,7 +904,14 @@ function renderBalanceBridge(
   // Fill with bright satin 904L steel Côtes de Genève
   ctx.save();
   traceBridge();
-  fillWithTexture(ctx, textures.cotesDeGeneve, 420);
+  ctx.clip();
+  ctx.drawImage(
+    textures.cotesDeGeneve,
+    -420 - ESCAPEMENT.balanceX,
+    -420 - ESCAPEMENT.balanceY,
+    840,
+    840,
+  );
   ctx.restore();
 
   // Mirror-polished anglage bevel
@@ -917,7 +950,14 @@ function renderBalanceBridge(
 
   drawRubyChaton(ctx, bx, by, 9.5, true);
 
-  return canvas;
+  return {
+    canvas,
+    shadowCanvas: bakeRectShadow(canvas, halfW * 2, halfH * 2, pxPerUnit, 13, 0.84),
+    centerX: ESCAPEMENT.balanceX,
+    centerY: ESCAPEMENT.balanceY,
+    halfW,
+    halfH,
+  };
 }
 
 /**
@@ -1009,7 +1049,7 @@ function renderApertureFrames(pxPerUnit: number): HTMLCanvasElement {
   ctx.roundRect(dx - winW / 2, dy - winH / 2, winW, winH, 3);
   ctx.stroke();
 
-  // C) Applied faceted 18k yellow gold baton hour indices with Chromalight inlays
+  // C) Applied faceted 18k yellow gold baton hour indices with vintage warm-cream lume inlays
   //    (rendered on this foreground layer so they float crisply above bridges & rings)
   const rRehautIn = 429;
   for (let h = 0; h < 12; h++) {
@@ -1018,8 +1058,9 @@ function renderApertureFrames(pxPerUnit: number): HTMLCanvasElement {
     ctx.rotate(a);
 
     if (h === 0) {
+      // 12 o'clock applied gold coronet + vintage warm-cream luminous pip accent
       ctx.save();
-      ctx.translate(416.5, 0);
+      ctx.translate(417.5, 0);
       ctx.rotate(Math.PI / 2);
       const cGrad = ctx.createLinearGradient(-10, -10, 10, 10);
       cGrad.addColorStop(0, '#FFF5CC');
@@ -1052,13 +1093,24 @@ function renderApertureFrames(pxPerUnit: number): HTMLCanvasElement {
         ctx.arc(tx, ty, 1.45, 0, Math.PI * 2);
         ctx.fill();
       }
+      // Subtle vintage cream lume jewel inlay centered inside 12 o'clock coronet base
+      ctx.fillStyle = '#F2EAD2';
+      ctx.beginPath();
+      ctx.ellipse(0, 4.3, 3.8, 1.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(40, 26, 6, 0.65)';
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
       ctx.restore();
     } else if (h === 3) {
       ctx.fillStyle = '#E5C56F';
-      ctx.fillRect(410, -2.5, 13, 5);
-      ctx.strokeStyle = 'rgba(40, 26, 6, 0.7)';
+      ctx.fillRect(410, -2.8, 13, 5.6);
+      ctx.strokeStyle = 'rgba(40, 26, 6, 0.72)';
       ctx.lineWidth = 0.8;
-      ctx.strokeRect(410, -2.5, 13, 5);
+      ctx.strokeRect(410, -2.8, 13, 5.6);
+      // Warm-cream vintage lume strip inside 3 o'clock marker
+      ctx.fillStyle = '#F2EAD2';
+      ctx.fillRect(411.8, -1.35, 9.4, 2.7);
     } else {
       const isMajor = h === 6 || h === 9;
       const len = isMajor ? 33 : 27;
@@ -1093,6 +1145,7 @@ function renderApertureFrames(pxPerUnit: number): HTMLCanvasElement {
       ctx.lineWidth = 0.75;
       ctx.strokeRect(xStart, -halfW, len, halfW * 2);
 
+      // Unlit warm-cream vintage radium lume inlay
       const lumePad = 3.2;
       const lumeHalfW = halfW * 0.48;
       const lumeGrad = ctx.createLinearGradient(
@@ -1101,9 +1154,9 @@ function renderApertureFrames(pxPerUnit: number): HTMLCanvasElement {
         xStart + lumePad,
         lumeHalfW,
       );
-      lumeGrad.addColorStop(0, '#F3FCFF');
-      lumeGrad.addColorStop(0.5, '#D7F1F9');
-      lumeGrad.addColorStop(1, '#A9D6E8');
+      lumeGrad.addColorStop(0.0, '#FBF6E6');
+      lumeGrad.addColorStop(0.55, '#EFE5C8');
+      lumeGrad.addColorStop(1.0, '#D4C59E');
       ctx.fillStyle = lumeGrad;
       ctx.fillRect(xStart + lumePad, -lumeHalfW, len - lumePad * 2, lumeHalfW * 2);
     }
@@ -1237,8 +1290,9 @@ function renderBalanceWheel(pxPerUnit: number): HTMLCanvasElement {
 }
 
 /**
- * 8. Faceted 18k yellow gold Baton Hands (Hour, Minute, slender Seconds)
- *    with icy Chromalight luminous center inlays, drawn along +X (angle = 0).
+ * 8. Faceted 18k yellow gold Baton Hands (Hour, Minute) with unlit warm-cream
+ *    vintage lume center inlays, rendered into tightly sized rectangular sprites
+ *    along +X (angle = 0) for minimal VRAM overhead.
  */
 function renderBatonHand(
   pxPerUnit: number,
@@ -1248,12 +1302,21 @@ function renderBatonHand(
   tipHalfW: number,
   lumeStart: number,
   lumeEnd: number,
-): HTMLCanvasElement {
-  const pixelSize = Math.ceil(HAND_HALF * 2 * pxPerUnit);
-  const canvas = createOffscreenCanvas(pixelSize, pixelSize);
+  shadowBlurUnits: number,
+  shadowOpacity: number,
+): HandSprite {
+  const padX = 22;
+  const width = tail + length + padX * 2;
+  const height = 68;
+  const originX = tail + padX;
+  const originY = height * 0.5;
+
+  const pxW = Math.max(8, Math.ceil(width * pxPerUnit));
+  const pxH = Math.max(8, Math.ceil(height * pxPerUnit));
+  const canvas = createOffscreenCanvas(pxW, pxH);
   const ctx = canvas.getContext('2d')!;
   ctx.scale(pxPerUnit, pxPerUnit);
-  ctx.translate(HAND_HALF, HAND_HALF);
+  ctx.translate(originX, originY);
 
   // Crisp dark micro-edge outline so gold hands maintain instant legibility over bright steel & gold gears
   ctx.fillStyle = 'rgba(12, 8, 2, 0.94)';
@@ -1308,20 +1371,18 @@ function renderBatonHand(
   ctx.lineTo(length - 2, 0);
   ctx.stroke();
 
-  // Slightly thicker crisp white Chromalight luminous center inlay with dark micro-bezel channel
-  const lumeW = baseHalfW * 0.54;
+  // Unlit warm-cream vintage radium lume center inlay with dark micro-bezel channel
+  const lumeHalfW = baseHalfW * 0.54;
   ctx.save();
-  ctx.shadowColor = 'rgba(145, 230, 255, 0.42)';
-  ctx.shadowBlur = 4;
-  const lumeGrad = ctx.createLinearGradient(lumeStart, -lumeW, lumeStart, lumeW);
-  lumeGrad.addColorStop(0.0, '#FFFFFF');
-  lumeGrad.addColorStop(0.55, '#F2FAFF');
-  lumeGrad.addColorStop(1.0, '#D4EEF9');
+  const lumeGrad = ctx.createLinearGradient(lumeStart, -lumeHalfW, lumeStart, lumeHalfW);
+  lumeGrad.addColorStop(0.0, '#FCF7E8');
+  lumeGrad.addColorStop(0.55, '#F0E6CA');
+  lumeGrad.addColorStop(1.0, '#D4C69F');
   ctx.fillStyle = lumeGrad;
   ctx.beginPath();
-  ctx.roundRect(lumeStart, -lumeW, lumeEnd - lumeStart, lumeW * 2, lumeW * 0.55);
+  ctx.roundRect(lumeStart, -lumeHalfW, lumeEnd - lumeStart, lumeHalfW * 2, lumeHalfW * 0.55);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(32, 20, 4, 0.72)';
+  ctx.strokeStyle = 'rgba(32, 20, 4, 0.74)';
   ctx.lineWidth = 0.9;
   ctx.stroke();
   ctx.restore();
@@ -1340,21 +1401,42 @@ function renderBatonHand(
   ctx.lineWidth = 1.0;
   ctx.stroke();
 
-  return canvas;
+  return {
+    canvas,
+    shadowCanvas: bakeRectShadow(canvas, width, height, pxPerUnit, shadowBlurUnits, shadowOpacity),
+    originX,
+    originY,
+    width,
+    height,
+    length,
+    tail,
+    baseHalfW,
+    tipHalfW,
+    lumeStart,
+    lumeEnd,
+    lumeHalfW,
+  };
 }
 
 /**
- * Slender polished 18k gold baton/lollipop Center Seconds Hand.
+ * Slender polished 18k gold baton/lollipop Center Seconds Hand (tight rectangular sprite).
  */
-function renderSecondsHand(pxPerUnit: number): HTMLCanvasElement {
-  const pixelSize = Math.ceil(HAND_HALF * 2 * pxPerUnit);
-  const canvas = createOffscreenCanvas(pixelSize, pixelSize);
-  const ctx = canvas.getContext('2d')!;
-  ctx.scale(pxPerUnit, pxPerUnit);
-  ctx.translate(HAND_HALF, HAND_HALF);
-
+function renderSecondsHand(pxPerUnit: number): HandSprite {
   const length = 414;
   const tail = 104;
+  const pipX = 282;
+  const padX = 24;
+  const width = tail + length + padX * 2;
+  const height = 56;
+  const originX = tail + padX;
+  const originY = height * 0.5;
+
+  const pxW = Math.max(8, Math.ceil(width * pxPerUnit));
+  const pxH = Math.max(8, Math.ceil(height * pxPerUnit));
+  const canvas = createOffscreenCanvas(pxW, pxH);
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(pxPerUnit, pxPerUnit);
+  ctx.translate(originX, originY);
 
   // Slender tapered needle body
   const grad = ctx.createLinearGradient(-tail, -4, length, 4);
@@ -1393,22 +1475,21 @@ function renderSecondsHand(pxPerUnit: number): HTMLCanvasElement {
   ctx.arc(-tail + 12, 0, 4.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle luminous lollipop pip near tip (r = 282)
-  const pipX = 282;
+  // Unlit warm-cream vintage lollipop pip near tip (r = 282)
   ctx.fillStyle = '#E8C66D';
   ctx.beginPath();
-  ctx.arc(pipX, 0, 7.6, 0, Math.PI * 2);
+  ctx.arc(pipX, 0, 7.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  ctx.save();
-  ctx.shadowColor = 'rgba(130, 224, 255, 0.45)';
-  ctx.shadowBlur = 5;
-  ctx.fillStyle = '#E4F7FC';
+  const pipGrad = ctx.createRadialGradient(pipX - 1.2, -1.2, 0.5, pipX, 0, 5.2);
+  pipGrad.addColorStop(0.0, '#FCF7E8');
+  pipGrad.addColorStop(0.65, '#EFE5C8');
+  pipGrad.addColorStop(1.0, '#D4C59E');
+  ctx.fillStyle = pipGrad;
   ctx.beginPath();
-  ctx.arc(pipX, 0, 4.9, 0, Math.PI * 2);
+  ctx.arc(pipX, 0, 5.1, 0, Math.PI * 2);
   ctx.fill();
-  ctx.restore();
 
   // Polished 18k gold central seconds cap pinion
   const capGrad = ctx.createRadialGradient(-3, -3, 0.5, 0, 0, 10.5);
@@ -1429,7 +1510,47 @@ function renderSecondsHand(pxPerUnit: number): HTMLCanvasElement {
   ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
   ctx.fill();
 
-  return canvas;
+  return {
+    canvas,
+    shadowCanvas: bakeRectShadow(canvas, width, height, pxPerUnit, 14, 0.84),
+    originX,
+    originY,
+    width,
+    height,
+    length,
+    tail,
+    baseHalfW: 3.2,
+    tipHalfW: 0.9,
+    lumeStart: pipX - 5,
+    lumeEnd: pipX + 5,
+    lumeHalfW: 5.1,
+    pipX,
+  };
+}
+
+function bakeRectShadow(
+  src: HTMLCanvasElement,
+  widthUnits: number,
+  heightUnits: number,
+  pxPerUnit: number,
+  blurUnits: number,
+  opacity: number,
+): HTMLCanvasElement {
+  const shadowScale = pxPerUnit * 0.5;
+  const pxW = Math.max(8, Math.ceil(widthUnits * shadowScale));
+  const pxH = Math.max(8, Math.ceil(heightUnits * shadowScale));
+  const c = createOffscreenCanvas(pxW, pxH);
+  const ctx = c.getContext('2d')!;
+  const offPx = pxW + 120;
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.shadowColor = 'rgba(0, 0, 0, 1)';
+  ctx.shadowBlur = Math.max(2, blurUnits * shadowScale);
+  ctx.shadowOffsetX = offPx;
+  ctx.shadowOffsetY = 0;
+  ctx.drawImage(src, -offPx, 0, pxW, pxH);
+  ctx.restore();
+  return c;
 }
 
 function bakeSpriteShadow(
@@ -1439,20 +1560,7 @@ function bakeSpriteShadow(
   blurUnits: number,
   opacity: number,
 ): HTMLCanvasElement {
-  const shadowScale = pxPerUnit * 0.5;
-  const pxSize = Math.max(8, Math.ceil(halfSize * 2 * shadowScale));
-  const c = createOffscreenCanvas(pxSize, pxSize);
-  const ctx = c.getContext('2d')!;
-  const offPx = pxSize + 120;
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  ctx.shadowColor = 'rgba(0, 0, 0, 1)';
-  ctx.shadowBlur = Math.max(2, blurUnits * shadowScale);
-  ctx.shadowOffsetX = offPx;
-  ctx.shadowOffsetY = 0;
-  ctx.drawImage(src, -offPx, 0, pxSize, pxSize);
-  ctx.restore();
-  return c;
+  return bakeRectShadow(src, halfSize * 2, halfSize * 2, pxPerUnit, blurUnits, opacity);
 }
 
 export function buildMovementSprites(
@@ -1470,8 +1578,8 @@ export function buildMovementSprites(
   const bridgesFullSkeleton = renderSkeletonBridges(textures, pxPerUnit, true);
   const balanceBridge = renderBalanceBridge(textures, pxPerUnit);
   const balanceWheel = renderBalanceWheel(pxPerUnit);
-  const hourHand = renderBatonHand(pxPerUnit, 268, 48, 12.8, 9.2, 30, 236);
-  const minuteHand = renderBatonHand(pxPerUnit, 388, 58, 10.2, 6.2, 32, 350);
+  const hourHand = renderBatonHand(pxPerUnit, 268, 48, 12.8, 9.2, 30, 236, 11, 0.88);
+  const minuteHand = renderBatonHand(pxPerUnit, 388, 58, 10.2, 6.2, 32, 350, 13, 0.9);
   const secondHand = renderSecondsHand(pxPerUnit);
 
   return {
@@ -1486,15 +1594,10 @@ export function buildMovementSprites(
     balanceWheel,
     balanceWheelShadow: bakeSpriteShadow(balanceWheel, BALANCE_HALF, pxPerUnit, 10, 0.68),
     balanceBridge,
-    balanceBridgeShadow: bakeSpriteShadow(balanceBridge, FULL_HALF, pxPerUnit, 13, 0.84),
     hourHand,
-    hourHandShadow: bakeSpriteShadow(hourHand, HAND_HALF, pxPerUnit, 11, 0.88),
     minuteHand,
-    minuteHandShadow: bakeSpriteShadow(minuteHand, HAND_HALF, pxPerUnit, 13, 0.9),
     secondHand,
-    secondHandShadow: bakeSpriteShadow(secondHand, HAND_HALF, pxPerUnit, 14, 0.84),
     fullHalfSize: FULL_HALF,
     balanceHalfSize: BALANCE_HALF,
-    handHalfSize: HAND_HALF,
   };
 }
