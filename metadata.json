@@ -1,0 +1,6 @@
+{
+  "name": "Caliber 3255 Skeleton Live Wallpaper",
+  "description": "Ultra-realistic skeletonized mechanical wristwatch movement live desktop wallpaper inspired by a two-tone steel and 18k gold Day-Date (Caliber 3255 architecture).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
