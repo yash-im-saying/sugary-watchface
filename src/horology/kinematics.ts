@@ -64,33 +64,33 @@ export interface MeshPair {
 const DEG = Math.PI / 180;
 
 // Exact center distances derived from tooth counts and horological modules:
-// 1) Barrel (96t) <-> Center Pinion (12t): m = 2.65 -> R = 127.2 + 15.9 = 143.1
-const M_BARREL = 2.65;
-const D_BARREL = (M_BARREL * (96 + 12)) / 2; // 143.1
-const ANG_BARREL = -135 * DEG; // ~10:30 o'clock
+// 1) Barrel (96t) <-> Center Pinion (12t): m = 2.40 -> R = 115.2 + 14.4 = 129.6
+const M_BARREL = 2.4;
+const D_BARREL = (M_BARREL * (96 + 12)) / 2; // 129.6
+const ANG_BARREL = -132 * DEG; // ~10:30 o'clock
 
 // 2) Center Wheel (80t) <-> Third Pinion (10t) AND Third Wheel (75t) <-> Fourth Pinion (10t)
-//    Shared center distance D_C3 = 126.0
-const D_C3 = 126.0;
-const M_CENTER_THIRD = D_C3 / ((80 + 10) / 2); // 2.80 exactly
-const M_THIRD_FOURTH = D_C3 / ((75 + 10) / 2); // 2.9647058823529413
-const ANG_THIRD = 142 * DEG; // ~7:45 o'clock
+//    Shared center distance D_C3 = 94.5 (distinct concentric radius from Fourth Wheel!)
+const D_C3 = 94.5;
+const M_CENTER_THIRD = D_C3 / ((80 + 10) / 2); // 2.10 exactly -> R_center = 84.0, R_thirdPinion = 10.5
+const M_THIRD_FOURTH = D_C3 / ((75 + 10) / 2); // 2.2235294... -> R_thirdWheel = 83.382, R_fourthPinion = 11.118
+const ANG_THIRD = 156 * DEG; // ~8:15 o'clock (clears the entire 5-7 o'clock escapement!)
 
-// 3) Fourth Wheel (96t) <-> Escape Pinion (8t): m = 2.25 -> R = 108.0 + 9.0 = 117.0
-const M_FOURTH_ESCAPE = 2.25;
-const D_4E = (M_FOURTH_ESCAPE * (96 + 8)) / 2; // 117.0
-const ANG_ESCAPE = 46 * DEG; // ~4:30 o'clock
+// 3) Fourth Wheel (96t) <-> Escape Pinion (8t): m = 2.20 -> R = 105.6 + 8.8 = 114.4
+const M_FOURTH_ESCAPE = 2.2;
+const D_4E = (M_FOURTH_ESCAPE * (96 + 8)) / 2; // 114.4
+const ANG_ESCAPE = 40 * DEG; // ~4:20 o'clock (100% clear of Balance Wheel rim!)
 
 // 4) Motion Works: Cannon Pinion (12t) <-> Minute Wheel (36t) AND Minute Pinion (10t) <-> Hour Wheel (40t)
 //    Shared center distance D_CM = 60.0
 const D_CM = 60.0;
-const M_CANNON_MIN = D_CM / ((12 + 36) / 2); // 2.50 exactly
-const M_MIN_HOUR = D_CM / ((10 + 40) / 2); // 2.40 exactly
-const ANG_MINUTE = -105 * DEG; // ~11:30 o'clock
+const M_CANNON_MIN = D_CM / ((12 + 36) / 2); // 2.50 exactly -> R_cannon = 15.0, R_minute = 45.0
+const M_MIN_HOUR = D_CM / ((10 + 40) / 2); // 2.40 exactly -> R_minPinion = 12.0, R_hour = 48.0
+const ANG_MINUTE = -102 * DEG; // ~11:35 o'clock
 
 // 5) Calendar 24-Hour Intermediate Wheel (80t) <-> Hour Wheel (40t): m = 2.40 -> R = 48.0 + 96.0 = 144.0
 const D_H24 = (M_MIN_HOUR * (40 + 80)) / 2; // 144.0
-const ANG_CAL24 = -24 * DEG; // ~2:15 o'clock
+const ANG_CAL24 = -22 * DEG; // ~2:15 o'clock (clean separation from escape wheel, meshes toward calendar teeth)
 
 const BARREL_X = D_BARREL * Math.cos(ANG_BARREL);
 const BARREL_Y = D_BARREL * Math.sin(ANG_BARREL);
@@ -197,8 +197,8 @@ export const GEARS: Record<GearId, GearSpec> = {
     x: ESCAPE_X,
     y: ESCAPE_Y,
     teeth: 20,
-    module: 5.4,
-    pitchRadius: 54.0,
+    module: 5.0,
+    pitchRadius: 50.0,
     direction: -1,
     revPerHour: -720, // 12 RPM -> 4 teeth/sec -> 0.5 teeth/beat
     kind: 'escape',
@@ -270,28 +270,28 @@ export const MESH_PAIRS: readonly MeshPair[] = [
   { driver: 'hourWheel', driven: 'cal24Wheel', module: M_MIN_HOUR },
 ];
 
-// Swiss lever escapement geometry
-const ESC_TO_PALLET_DIST = 68.5;
-const ESC_TO_PALLET_ANGLE = 138 * DEG;
+// Swiss lever escapement geometry (wide open in 4:20 - 6:30 lower arena, zero rim overlap)
+const ESC_TO_PALLET_DIST = 64.0;
+const ESC_TO_PALLET_ANGLE = 132 * DEG;
 
 export const ESCAPEMENT = {
   escapeX: ESCAPE_X,
   escapeY: ESCAPE_Y,
-  escapeRadius: 54.0,
+  escapeRadius: 50.0,
   palletX: ESCAPE_X + ESC_TO_PALLET_DIST * Math.cos(ESC_TO_PALLET_ANGLE),
   palletY: ESCAPE_Y + ESC_TO_PALLET_DIST * Math.sin(ESC_TO_PALLET_ANGLE),
   balanceX: 0,
-  balanceY: 172,
-  balanceRadius: 104,
-  palletMaxSwingRad: 11.5 * DEG,
+  balanceY: 186,
+  balanceRadius: 90,
+  palletMaxSwingRad: 12.0 * DEG,
   balanceAmplitudeRad: 155 * DEG,
 };
 
 export const CALENDAR_GEOMETRY = {
-  dayInnerTeethRadius: 286,
-  dayInnerRadius: 294,
-  dayOuterRadius: 340,
-  dateInnerTeethRadius: 343,
+  dayInnerTeethRadius: 277,
+  dayInnerRadius: 290,
+  dayOuterRadius: 334,
+  dateInnerTeethRadius: 337,
   dateInnerRadius: 350,
   dateOuterRadius: 400,
   trackInnerRadius: 404,

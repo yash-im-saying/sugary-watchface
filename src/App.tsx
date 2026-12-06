@@ -41,28 +41,18 @@ export default function App() {
         className="block h-full w-full"
       />
 
-      {/* Minimal, hidden-until-hovered bottom-right corner dock */}
+      {/* Minimal, hidden-until-hovered bottom-right corner toggle */}
       <div className="group fixed right-0 bottom-0 z-10 p-6 opacity-0 transition-opacity duration-200 hover:opacity-90 focus-within:opacity-90">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleToggleCutaway}
-            aria-pressed={isFullSkeleton}
-            className="cursor-pointer whitespace-nowrap shrink-0 rounded-md border border-[#CEAA58]/35 bg-[#0E1015]/92 px-3.5 py-2 text-xs font-medium tracking-wide text-[#E6DEC8] transition-colors duration-150 hover:border-[#EBC872]/75 hover:bg-[#14171E] hover:text-[#FAF3DF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E2BE66]/60"
-          >
-            {isFullSkeleton
-              ? 'Bridge Cutaway: Full Skeleton'
-              : 'Bridge Cutaway: Semi-Open'}
-          </button>
-
-          <a
-            href="/caliber-3255-wallpaper.html"
-            download="caliber-3255-wallpaper.html"
-            className="whitespace-nowrap shrink-0 rounded-md border border-[#CEAA58]/28 bg-[#0E1015]/90 px-3 py-2 text-xs font-medium tracking-wide text-[#CFC6B0] transition-colors duration-150 hover:border-[#EBC872]/65 hover:bg-[#14171E] hover:text-[#FAF3DF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E2BE66]/60"
-          >
-            Export HTML
-          </a>
-        </div>
+        <button
+          type="button"
+          onClick={handleToggleCutaway}
+          aria-pressed={isFullSkeleton}
+          className="cursor-pointer whitespace-nowrap shrink-0 rounded-md border border-[#CEAA58]/35 bg-[#0E1015]/92 px-3.5 py-2 text-xs font-medium tracking-wide text-[#E6DEC8] transition-colors duration-150 hover:border-[#EBC872]/75 hover:bg-[#14171E] hover:text-[#FAF3DF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E2BE66]/60"
+        >
+          {isFullSkeleton
+            ? 'Bridge Cutaway: Full Skeleton'
+            : 'Bridge Cutaway: Semi-Open'}
+        </button>
       </div>
     </main>
   );

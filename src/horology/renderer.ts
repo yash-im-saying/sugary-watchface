@@ -346,36 +346,59 @@ export class Caliber3255Engine {
     // Animated Ruby-Tipped Jumper Springs engaging Date & Day indexing teeth
     this.drawJumperSprings(ctx, state.calendar.jumperDeflection);
 
-    // 8. Skeletonized Côtes de Genève Bridges (smooth Semi-Open <-> Full Skeleton cutaway blend)
+    // 8. Skeletonized 904L Steel Côtes de Genève Bridges + Deep Pre-Baked Cast Shadows onto Gears
+    const bridgeShX = shX * 1.65;
+    const bridgeShY = shY * 1.65;
     if (this.cutawayBlend < 0.999) {
       ctx.save();
       ctx.globalAlpha = 1 - this.cutawayBlend;
+      ctx.drawImage(
+        sprites.bridgesSemiOpenShadow,
+        fullOff + bridgeShX,
+        fullOff + bridgeShY,
+        fullSize,
+        fullSize,
+      );
       ctx.drawImage(sprites.bridgesSemiOpen, fullOff, fullOff, fullSize, fullSize);
       ctx.restore();
     }
     if (this.cutawayBlend > 0.001) {
       ctx.save();
       ctx.globalAlpha = this.cutawayBlend;
+      ctx.drawImage(
+        sprites.bridgesFullSkeletonShadow,
+        fullOff + bridgeShX,
+        fullOff + bridgeShY,
+        fullSize,
+        fullSize,
+      );
       ctx.drawImage(sprites.bridgesFullSkeleton, fullOff, fullOff, fullSize, fullSize);
       ctx.restore();
     }
 
-    // Sculpted horizontal Caliber 3255 traverse Balance Bridge across 6 o'clock
+    // Sculpted horizontal Caliber 3255 traverse Balance Bridge across 6 o'clock + deep cast shadow
+    ctx.drawImage(
+      sprites.balanceBridgeShadow,
+      fullOff + shX * 1.45,
+      fullOff + shY * 1.45,
+      fullSize,
+      fullSize,
+    );
     ctx.drawImage(sprites.balanceBridge, fullOff, fullOff, fullSize, fullSize);
 
-    // Gold-framed 12 o'clock Day Arc & 3 o'clock Date Reading Apertures
+    // Gold-framed 12 o'clock Day Arc & 3 o'clock Date Reading Apertures + applied baton indices
     ctx.drawImage(sprites.apertureFrames, fullOff, fullOff, fullSize, fullSize);
 
-    // 9. Subtle Realistic Glass Cyclops Lens Magnification Distortion at 3 o'clock Date Aperture
+    // 9. Subtle Realistic Glass Cyclops Lens Magnification Distortion (1.15x) at 3 o'clock Date Aperture
     this.drawCyclopsMagnifier(ctx, state, sprites);
 
-    // 10. Polished 18k Yellow Gold Baton Hands (Hour, Minute, Center Seconds) + pre-baked soft shadows
+    // 10. Polished 18k Yellow Gold Baton Hands (Hour, Minute, Center Seconds) + deep pre-baked soft shadows
     const handSize = sprites.handHalfSize * 2;
     const handOff = -sprites.handHalfSize;
 
-    this.drawHand(ctx, sprites.hourHand, sprites.hourHandShadow, state.hands.hour, handOff, handSize, shX * 1.8, shY * 1.8);
-    this.drawHand(ctx, sprites.minuteHand, sprites.minuteHandShadow, state.hands.minute, handOff, handSize, shX * 2.3, shY * 2.3);
-    this.drawHand(ctx, sprites.secondHand, sprites.secondHandShadow, state.hands.second, handOff, handSize, shX * 2.8, shY * 2.8);
+    this.drawHand(ctx, sprites.hourHand, sprites.hourHandShadow, state.hands.hour, handOff, handSize, shX * 2.1, shY * 2.1);
+    this.drawHand(ctx, sprites.minuteHand, sprites.minuteHandShadow, state.hands.minute, handOff, handSize, shX * 2.6, shY * 2.6);
+    this.drawHand(ctx, sprites.secondHand, sprites.secondHandShadow, state.hands.second, handOff, handSize, shX * 3.1, shY * 3.1);
 
     // 11. Subtle Dynamic Metallic Light-Sheen & Sapphire Crystal Dome Reflection
     this.drawDynamicLightSheen(ctx);
@@ -456,17 +479,17 @@ export class Caliber3255Engine {
     const toEscAngle = Math.atan2(ey - py, ex - px);
     const toBalAngle = Math.atan2(by - py, bx - px);
     const distToBal = Math.hypot(bx - px, by - py);
-    const leverLen = distToBal - 15.5;
+    const leverLen = distToBal - 14.5;
 
     // Crisp offset drop shadow pass (zero runtime blur)
     ctx.save();
-    ctx.translate(px + shX, py + shY);
+    ctx.translate(px + shX * 1.15, py + shY * 1.15);
     ctx.rotate(state.escapement.palletAngle);
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.58)';
     ctx.lineCap = 'round';
     ctx.save();
     ctx.rotate(toBalAngle);
-    ctx.lineWidth = 6.5;
+    ctx.lineWidth = 7.2;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(leverLen, 0);
@@ -474,12 +497,12 @@ export class Caliber3255Engine {
     ctx.restore();
     ctx.save();
     ctx.rotate(toEscAngle);
-    ctx.lineWidth = 6.0;
+    ctx.lineWidth = 6.6;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(10, -24, 31, -30);
+    ctx.quadraticCurveTo(6, -24, 22, -33.5);
     ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(14, 24, 34, 26);
+    ctx.quadraticCurveTo(10, 26, 28, 36.5);
     ctx.stroke();
     ctx.restore();
     ctx.restore();
@@ -488,80 +511,95 @@ export class Caliber3255Engine {
     ctx.translate(px, py);
     ctx.rotate(state.escapement.palletAngle);
 
-    // 1. Lever stem extending from pallet pivot toward balance wheel roller jewel
+    // 1. Polished steel lever stem & forked horns engaging balance roller jewel
     ctx.save();
     ctx.rotate(toBalAngle);
-    const steelGrad = ctx.createLinearGradient(0, -4, leverLen, 4);
-    steelGrad.addColorStop(0, '#E8EEF5');
-    steelGrad.addColorStop(0.5, '#99A3B2');
-    steelGrad.addColorStop(1, '#58606E');
+    const steelGrad = ctx.createLinearGradient(0, -4.5, leverLen, 4.5);
+    steelGrad.addColorStop(0.0, '#F6FAFF');
+    steelGrad.addColorStop(0.45, '#B8C2D0');
+    steelGrad.addColorStop(1.0, '#6B7482');
     ctx.fillStyle = steelGrad;
-    ctx.strokeStyle = 'rgba(15, 18, 24, 0.75)';
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = 'rgba(10, 13, 18, 0.88)';
+    ctx.lineWidth = 0.95;
 
     ctx.beginPath();
-    ctx.moveTo(0, -3.2);
-    ctx.lineTo(leverLen - 8, -2.0);
-    ctx.lineTo(leverLen + 2, -6.2);
-    ctx.lineTo(leverLen + 4, -4.4);
-    ctx.lineTo(leverLen - 2, -1.8);
-    ctx.lineTo(leverLen - 2, 1.8);
-    ctx.lineTo(leverLen + 4, 4.4);
-    ctx.lineTo(leverLen + 2, 6.2);
-    ctx.lineTo(leverLen - 8, 2.0);
-    ctx.lineTo(0, 3.2);
+    ctx.moveTo(0, -3.5);
+    ctx.lineTo(leverLen - 8, -2.2);
+    ctx.lineTo(leverLen + 2.5, -6.8);
+    ctx.lineTo(leverLen + 4.8, -4.8);
+    ctx.lineTo(leverLen - 1.5, -2.0);
+    ctx.lineTo(leverLen - 1.5, 2.0);
+    ctx.lineTo(leverLen + 4.8, 4.8);
+    ctx.lineTo(leverLen + 2.5, 6.8);
+    ctx.lineTo(leverLen - 8, 2.2);
+    ctx.lineTo(0, 3.5);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    // 2. Anchor arms straddling the 20-tooth Escape Wheel rim (entry & exit arms)
+    // 2. Sculpted steel anchor arms straddling the 20-tooth Escape Wheel rim (R = 52)
     ctx.save();
     ctx.rotate(toEscAngle);
 
-    ctx.strokeStyle = '#CFD7E2';
-    ctx.lineWidth = 4.2;
+    // Dark outline for crisp contrast against open mainplate void
+    ctx.strokeStyle = 'rgba(10, 12, 18, 0.88)';
+    ctx.lineWidth = 6.2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(10, -24, 29, -31);
+    ctx.quadraticCurveTo(6, -24, 21, -32.5);
     ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(14, 24, 33, 27);
+    ctx.quadraticCurveTo(10, 26, 27, 35.5);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(24, 28, 36, 0.55)';
-    ctx.lineWidth = 1.0;
+    // Satin-polished 904L steel anchor arms
+    ctx.strokeStyle = '#E2EAF4';
+    ctx.lineWidth = 4.2;
     ctx.stroke();
 
-    // Entry & Exit Translucent Synthetic Crimson Ruby Pallet Stones
+    // Bright specular ridge along steel anchor arms
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Entry & Exit Translucent Synthetic Crimson Ruby Pallet Stones locking escape teeth
     const drawStone = (sx: number, sy: number, rot: number) => {
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(rot);
-      const rGrad = ctx.createLinearGradient(-5, -2.5, 5, 2.5);
-      rGrad.addColorStop(0, '#FF5C8D');
-      rGrad.addColorStop(0.5, '#C81042');
-      rGrad.addColorStop(1, '#68041E');
+      const rGrad = ctx.createLinearGradient(-6, -3, 6, 3);
+      rGrad.addColorStop(0.0, '#FF689B');
+      rGrad.addColorStop(0.48, '#D81147');
+      rGrad.addColorStop(1.0, '#6B0420');
       ctx.fillStyle = rGrad;
       ctx.beginPath();
-      ctx.roundRect(-5.2, -2.4, 10.4, 4.8, 1);
+      ctx.roundRect(-6.2, -2.8, 12.4, 5.6, 1.1);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 195, 215, 0.72)';
-      ctx.lineWidth = 0.65;
+      ctx.strokeStyle = 'rgba(255, 210, 226, 0.85)';
+      ctx.lineWidth = 0.8;
       ctx.stroke();
       ctx.restore();
     };
 
-    drawStone(31, -30, 0.72);
-    drawStone(34, 26, -0.82);
+    drawStone(22, -33.5, 0.64);
+    drawStone(28, 36.5, -0.76);
 
     ctx.restore();
 
-    // Central pallet pivot boss
-    ctx.fillStyle = '#D5DDE7';
+    // Central polished steel pallet pivot boss with crimson ruby cap
+    ctx.fillStyle = '#E4ECF6';
     ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(12, 15, 22, 0.82)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    ctx.fillStyle = '#E21850';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.3, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -669,8 +707,8 @@ export class Caliber3255Engine {
   }
 
   /**
-   * Visible spring-loaded driving finger mounted on the 24-hour calendar wheel,
-   * reaching toward the calendar indexing teeth for the instantaneous midnight jump.
+   * Visible spring-loaded dual-step driving finger mounted on the 24-hour calendar wheel,
+   * meshing visibly with both the inner 7-day star teeth and outer 31-day Date teeth.
    */
   private drawCalendarDrivingFinger(
     ctx: CanvasRenderingContext2D,
@@ -679,47 +717,60 @@ export class Caliber3255Engine {
     const cx = GEARS.cal24Wheel.x;
     const cy = GEARS.cal24Wheel.y;
     const fingerAngle = state.calendar.drivingFingerAngle;
-    const fingerLen = 148;
+    const dayLugLen = 142; // engages Day ring inner teeth at r = 286
+    const dateTipLen = 196; // engages Date ring inner teeth at r = 340
 
     const traceFinger = () => {
       ctx.beginPath();
-      ctx.moveTo(10, -4.5);
-      ctx.lineTo(fingerLen - 16, -2.6);
-      ctx.lineTo(fingerLen, -6.2);
-      ctx.lineTo(fingerLen + 5, -1.5);
-      ctx.lineTo(fingerLen - 12, 3.0);
-      ctx.lineTo(10, 4.5);
+      ctx.moveTo(10, -5.2);
+      ctx.lineTo(dayLugLen - 10, -3.2);
+      // Secondary Day-ring driving lug
+      ctx.lineTo(dayLugLen, -9.5);
+      ctx.lineTo(dayLugLen + 7, -3.0);
+      // Tapered arm out to Date-ring driving beak
+      ctx.lineTo(dateTipLen - 14, -2.6);
+      ctx.lineTo(dateTipLen, -7.2);
+      ctx.lineTo(dateTipLen + 6, -1.2);
+      ctx.lineTo(dateTipLen - 12, 3.2);
+      ctx.lineTo(10, 5.2);
       ctx.closePath();
     };
 
     // Fast offset shadow
     ctx.save();
-    ctx.translate(cx + 2.5, cy + 3.5);
+    ctx.translate(cx + 3.0, cy + 4.0);
     ctx.rotate(fingerAngle);
     traceFinger();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
     ctx.fill();
     ctx.restore();
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(fingerAngle);
-    const armGrad = ctx.createLinearGradient(0, -5, fingerLen, 5);
-    armGrad.addColorStop(0.0, '#E8C66D');
-    armGrad.addColorStop(0.55, '#B68F3C');
-    armGrad.addColorStop(1.0, '#FFF1BE');
+    const armGrad = ctx.createLinearGradient(0, -7, dateTipLen, 6);
+    armGrad.addColorStop(0.0, '#F5DC90');
+    armGrad.addColorStop(0.38, '#C8A045');
+    armGrad.addColorStop(0.72, '#8F6B20');
+    armGrad.addColorStop(1.0, '#FFF5CC');
     ctx.fillStyle = armGrad;
-    ctx.strokeStyle = 'rgba(30, 20, 6, 0.72)';
-    ctx.lineWidth = 0.85;
+    ctx.strokeStyle = 'rgba(22, 14, 3, 0.85)';
+    ctx.lineWidth = 1.0;
     traceFinger();
     ctx.fill();
     ctx.stroke();
+
+    // Small polished steel pivot collar on driving finger
+    ctx.fillStyle = '#E2EAF4';
+    ctx.beginPath();
+    ctx.arc(24, 0, 3.6, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
   /**
-   * Twin sculpted brushed-steel Ruby-Tipped Jumper Springs engaging the inner
-   * indexing teeth of both the 7-day Weekday ring and the 31-day Date ring.
+   * Twin sculpted satin-steel Ruby-Tipped Jumper Springs resting snugly inside
+   * exact tooth valleys of both the 31-day Date ring and 7-day Weekday ring.
    */
   private drawJumperSprings(
     ctx: CanvasRenderingContext2D,
@@ -734,75 +785,87 @@ export class Caliber3255Engine {
     ) => {
       const ax = Math.cos(anchorAngle) * anchorR;
       const ay = Math.sin(anchorAngle) * anchorR;
-      const effectiveTipR = tipR - deflection * 7.5 * deflectDir;
+      const effectiveTipR = tipR - deflection * 8.0 * deflectDir;
       const tx = Math.cos(tipAngle) * effectiveTipR;
       const ty = Math.sin(tipAngle) * effectiveTipR;
       const midA = (anchorAngle + tipAngle) * 0.5;
-      const midR = (anchorR + effectiveTipR) * 0.5 - 10;
+      const midR = (anchorR + effectiveTipR) * 0.5 - (anchorR > 330 ? 2.5 : 10);
       const mx = Math.cos(midA) * midR;
       const my = Math.sin(midA) * midR;
 
       ctx.save();
 
       // Offset dark drop shadow (zero blur)
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.lineWidth = 6.2;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.58)';
+      ctx.lineWidth = 6.5;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(ax + 2, ay + 3);
-      ctx.quadraticCurveTo(mx + 2, my + 3, tx + 2, ty + 3);
+      ctx.moveTo(ax + 2.5, ay + 3.5);
+      ctx.quadraticCurveTo(mx + 2.5, my + 3.5, tx + 2.5, ty + 3.5);
       ctx.stroke();
 
-      // Tempered polished steel leaf spring body
-      const sGrad = ctx.createLinearGradient(ax, ay, tx, ty);
-      sGrad.addColorStop(0, '#DCE4EE');
-      sGrad.addColorStop(0.5, '#8A94A3');
-      sGrad.addColorStop(1, '#E6EDF5');
-      ctx.strokeStyle = sGrad;
-      ctx.lineWidth = 4.2;
+      // Dark outer machined contour for crisp separation
+      ctx.strokeStyle = 'rgba(12, 15, 22, 0.88)';
+      ctx.lineWidth = 5.4;
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.quadraticCurveTo(mx, my, tx, ty);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(18, 22, 28, 0.65)';
-      ctx.lineWidth = 0.8;
+      // Tempered satin 904L steel leaf spring body
+      const sGrad = ctx.createLinearGradient(ax, ay, tx, ty);
+      sGrad.addColorStop(0.0, '#F0F5FB');
+      sGrad.addColorStop(0.5, '#A0AAB8');
+      sGrad.addColorStop(1.0, '#EBF2FA');
+      ctx.strokeStyle = sGrad;
+      ctx.lineWidth = 3.6;
       ctx.stroke();
 
-      // Anchor screw on mainplate
+      // Specular bevel gleam along spring spine
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Anchor screw securing jumper spring to mainplate
       drawSlottedScrew(ctx, ax, ay, 5.2, anchorAngle + 0.5);
 
-      // Triangular crimson synthetic ruby jumper beak engaging the calendar teeth
+      // Triangular crimson synthetic ruby jumper click beak nestled inside tooth valley
       ctx.save();
       ctx.translate(tx, ty);
       ctx.rotate(tipAngle);
-      const rGrad = ctx.createLinearGradient(-4, -5, 8, 5);
-      rGrad.addColorStop(0, '#FF6696');
-      rGrad.addColorStop(0.5, '#C81042');
-      rGrad.addColorStop(1, '#64041D');
+      const rGrad = ctx.createLinearGradient(-5, -6, 10, 6);
+      rGrad.addColorStop(0.0, '#FF709E');
+      rGrad.addColorStop(0.45, '#D41146');
+      rGrad.addColorStop(1.0, '#62041C');
       ctx.fillStyle = rGrad;
       ctx.beginPath();
-      ctx.moveTo(-4, -5.5);
-      ctx.lineTo(8.5, 0);
-      ctx.lineTo(-4, 5.5);
+      ctx.moveTo(-4.5, -5.8);
+      ctx.lineTo(9.5, 0);
+      ctx.lineTo(-4.5, 5.8);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 200, 220, 0.72)';
-      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = 'rgba(255, 212, 228, 0.84)';
+      ctx.lineWidth = 0.85;
       ctx.stroke();
       ctx.restore();
 
       ctx.restore();
     };
 
-    drawSingleJumper(-2.62, 270, -2.28, CALENDAR_GEOMETRY.dayInnerTeethRadius + 1, 1);
-    drawSingleJumper(0.84, 326, 0.52, CALENDAR_GEOMETRY.dateInnerTeethRadius + 1, 1);
+    // Exact tooth-valley angles guaranteed to align for every day of week / day of month:
+    // - Day ring (28 teeth): valleys at (k + 0.5) * 2π/28 -> k = -11 gives -10.5 * 2π/28 = -2.3562 rad (~10:30)
+    const dayValleyAngle = (-10.5 * Math.PI * 2) / 28;
+    // - Date ring (31 teeth): valleys at k * 2π/31 -> k = 3 gives 3 * 2π/31 = 0.6080 rad (~4:10, open lower-right channel)
+    const dateValleyAngle = (3 * Math.PI * 2) / 31;
+
+    drawSingleJumper(dayValleyAngle - 0.36, 260, dayValleyAngle, CALENDAR_GEOMETRY.dayInnerTeethRadius + 1.5, 1);
+    drawSingleJumper(dateValleyAngle + 0.34, 342, dateValleyAngle, CALENDAR_GEOMETRY.dateInnerTeethRadius + 2.5, 1);
   }
 
   /**
    * Realistic glass Cyclops lens magnification distortion effect over the 3 o'clock
-   * Date reading aperture. Zooms the active date numeral (~1.36x) inside a rounded
-   * sapphire crystal dome with subtle barrel-edge refraction and angled glass sheen.
+   * Date reading aperture. Magnifies the active date numeral (1.15x) inside a rounded
+   * sapphire crystal dome with subtle barrel-edge refraction and angled glass reflection.
    */
   private drawCyclopsMagnifier(
     ctx: CanvasRenderingContext2D,
@@ -818,7 +881,7 @@ export class Caliber3255Engine {
     ctx.save();
 
     // Subtle crystal dome outer edge shadow onto date bezel (zero blur)
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.44)';
     ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.roundRect(cx - lensW / 2 + 1.5, cy - lensH / 2 + 2.5, lensW, lensH, lensR);
@@ -829,8 +892,8 @@ export class Caliber3255Engine {
     ctx.roundRect(cx - lensW / 2, cy - lensH / 2, lensW, lensH, lensR);
     ctx.clip();
 
-    // Magnified (1.36x) composite of the rotating champagne Date ring centered at (375, 0)
-    const mag = 1.36;
+    // Subtle 1.15x optical magnification of the rotating champagne Date ring centered at (375, 0)
+    const mag = 1.15;
     const fullSize = sprites.fullHalfSize * 2;
     const fullOff = -sprites.fullHalfSize;
     ctx.save();
@@ -841,16 +904,16 @@ export class Caliber3255Engine {
     ctx.drawImage(sprites.dateRing, fullOff, fullOff, fullSize, fullSize);
     ctx.restore();
 
-    // Subtle optical convex barrel-edge darkening around Cyclops glass rim
+    // Subtle optical convex barrel-edge refraction around Cyclops glass rim
     const barrelGrad = ctx.createRadialGradient(cx, cy, lensH * 0.28, cx, cy, lensW * 0.62);
     barrelGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-    barrelGrad.addColorStop(0.72, 'rgba(130, 175, 255, 0.05)');
+    barrelGrad.addColorStop(0.72, 'rgba(130, 178, 255, 0.06)');
     barrelGrad.addColorStop(0.92, 'rgba(15, 20, 32, 0.22)');
-    barrelGrad.addColorStop(1.0, 'rgba(8, 10, 16, 0.45)');
+    barrelGrad.addColorStop(1.0, 'rgba(8, 10, 16, 0.46)');
     ctx.fillStyle = barrelGrad;
     ctx.fillRect(cx - lensW / 2, cy - lensH / 2, lensW, lensH);
 
-    // Crisp anti-reflective sapphire Cyclops curved specular highlight reacting to studio light
+    // Crisp anti-reflective sapphire Cyclops curved glass reflection reacting to studio light
     const glintShiftX = Math.cos(this.lightAngle) * 7;
     const glintShiftY = Math.sin(this.lightAngle) * 5;
     const glintGrad = ctx.createLinearGradient(
@@ -859,19 +922,19 @@ export class Caliber3255Engine {
       cx + 18 + glintShiftX,
       cy + 16 + glintShiftY,
     );
-    glintGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.34)');
-    glintGrad.addColorStop(0.32, 'rgba(220, 238, 255, 0.14)');
-    glintGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.0)');
-    glintGrad.addColorStop(1.0, 'rgba(180, 215, 255, 0.06)');
+    glintGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.38)');
+    glintGrad.addColorStop(0.3, 'rgba(225, 240, 255, 0.16)');
+    glintGrad.addColorStop(0.44, 'rgba(255, 255, 255, 0.0)');
+    glintGrad.addColorStop(1.0, 'rgba(180, 215, 255, 0.08)');
     ctx.fillStyle = glintGrad;
     ctx.fillRect(cx - lensW / 2, cy - lensH / 2, lensW, lensH);
 
     ctx.restore();
 
-    // Crisp sapphire Cyclops bevel rim line
+    // Crisp sapphire Cyclops bevel rim reflection
     ctx.save();
-    ctx.strokeStyle = 'rgba(230, 240, 255, 0.36)';
-    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = 'rgba(232, 242, 255, 0.44)';
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
     ctx.roundRect(cx - lensW / 2, cy - lensH / 2, lensW, lensH, lensR);
     ctx.stroke();
@@ -879,8 +942,8 @@ export class Caliber3255Engine {
   }
 
   /**
-   * Subtle, unobtrusive metallic light-sheen sweep that responds gently to mouse
-   * position (and defaults to a slow ambient studio light drift when idle).
+   * Subtle, unobtrusive metallic light-sheen sweep + dynamic per-flute 3D bezel
+   * specular hotspots that respond gently to mouse/ambient light angle.
    */
   private drawDynamicLightSheen(ctx: CanvasRenderingContext2D): void {
     const rBezelOut = CALENDAR_GEOMETRY.bezelOuterRadius;
@@ -890,26 +953,46 @@ export class Caliber3255Engine {
 
     ctx.save();
 
-    // 1. Anisotropic specular glint riding around the 72-flute 18k gold bezel
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, 0, rBezelOut, 0, Math.PI * 2);
-    ctx.arc(0, 0, rBezelIn, 0, Math.PI * 2, true);
-    ctx.clip('evenodd');
+    // 1. Dynamic 3D per-flute triangular-facet specular hotspots shifting with ambient/mouse light
+    const flutes = 72;
+    const fluteStep = (Math.PI * 2) / flutes;
+    const keyA = this.lightAngle;
+    const bounceA = this.lightAngle + Math.PI;
 
-    const bezelSheen = ctx.createRadialGradient(
-      lx * 0.92,
-      ly * 0.92,
-      12,
-      lx * 0.72,
-      ly * 0.72,
-      300,
-    );
-    bezelSheen.addColorStop(0.0, 'rgba(255, 248, 214, 0.22)');
-    bezelSheen.addColorStop(0.45, 'rgba(244, 214, 134, 0.08)');
-    bezelSheen.addColorStop(1.0, 'rgba(244, 214, 134, 0.0)');
-    ctx.fillStyle = bezelSheen;
-    ctx.fillRect(-rBezelOut, -rBezelOut, rBezelOut * 2, rBezelOut * 2);
+    ctx.save();
+    for (let i = 0; i < flutes; i++) {
+      const a0 = i * fluteStep;
+      const aPeak = a0 + fluteStep * 0.5;
+      const a1 = a0 + fluteStep;
+
+      // Left sloped facet specular hit
+      const nL = a0 + fluteStep * 0.25 - 1.02;
+      const hitL =
+        Math.pow(Math.max(0, Math.cos(nL - keyA)), 9) * 0.44 +
+        Math.pow(Math.max(0, Math.cos(nL - bounceA)), 10) * 0.22;
+      if (hitL > 0.03) {
+        ctx.fillStyle = `rgba(255, 252, 230, ${hitL.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, rBezelOut - 1.5, a0, aPeak, false);
+        ctx.arc(0, 0, rBezelIn + 1.5, aPeak, a0, true);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Right sloped facet specular hit
+      const nR = aPeak + fluteStep * 0.25 + 1.02;
+      const hitR =
+        Math.pow(Math.max(0, Math.cos(nR - keyA)), 9) * 0.44 +
+        Math.pow(Math.max(0, Math.cos(nR - bounceA)), 10) * 0.22;
+      if (hitR > 0.03) {
+        ctx.fillStyle = `rgba(255, 252, 230, ${hitR.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, rBezelOut - 1.5, aPeak, a1, false);
+        ctx.arc(0, 0, rBezelIn + 1.5, a1, aPeak, true);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
     ctx.restore();
 
     // 2. Ultra-subtle sapphire crystal curved reflection sweep across movement

@@ -27,11 +27,14 @@ export interface MovementSprites {
   dateRing: HTMLCanvasElement;
   dayRing: HTMLCanvasElement;
   bridgesSemiOpen: HTMLCanvasElement;
+  bridgesSemiOpenShadow: HTMLCanvasElement;
   bridgesFullSkeleton: HTMLCanvasElement;
+  bridgesFullSkeletonShadow: HTMLCanvasElement;
   apertureFrames: HTMLCanvasElement;
   balanceWheel: HTMLCanvasElement;
   balanceWheelShadow: HTMLCanvasElement;
   balanceBridge: HTMLCanvasElement;
+  balanceBridgeShadow: HTMLCanvasElement;
   hourHand: HTMLCanvasElement;
   hourHandShadow: HTMLCanvasElement;
   minuteHand: HTMLCanvasElement;
@@ -73,23 +76,30 @@ function fillWithTexture(
  */
 function strokeAnglageBevel(
   ctx: CanvasRenderingContext2D,
-  width = 2.4,
+  width = 2.6,
 ): void {
   ctx.save();
-  // Deep machined edge shadow
-  ctx.strokeStyle = 'rgba(8, 10, 14, 0.85)';
-  ctx.lineWidth = width + 1.6;
+  // Crisp dark machined step wall along outer edge
+  ctx.strokeStyle = 'rgba(6, 8, 12, 0.92)';
+  ctx.lineWidth = width + 2.0;
+  ctx.lineJoin = 'round';
   ctx.stroke();
 
-  // Mirror-polished 45-degree chamfer bevel (anglage)
-  const bevGrad = ctx.createLinearGradient(-340, -340, 340, 340);
-  bevGrad.addColorStop(0.0, '#F5F8FC');
-  bevGrad.addColorStop(0.28, '#B6C0CE');
-  bevGrad.addColorStop(0.55, '#596270');
-  bevGrad.addColorStop(0.82, '#CFD7E2');
-  bevGrad.addColorStop(1.0, '#858F9E');
+  // Mirror-polished 45-degree chamfer bevel (anglage) catching studio highlights
+  const bevGrad = ctx.createLinearGradient(-360, -360, 360, 360);
+  bevGrad.addColorStop(0.0, '#FFFFFF');
+  bevGrad.addColorStop(0.22, '#E4ECF5');
+  bevGrad.addColorStop(0.46, '#909BA9');
+  bevGrad.addColorStop(0.72, '#F4F8FD');
+  bevGrad.addColorStop(0.88, '#B8C2CF');
+  bevGrad.addColorStop(1.0, '#DCE4EE');
   ctx.strokeStyle = bevGrad;
   ctx.lineWidth = width;
+  ctx.stroke();
+
+  // Fine razor-bright inner specular chamfer gleam
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = Math.max(0.75, width * 0.34);
   ctx.stroke();
   ctx.restore();
 }
@@ -138,60 +148,77 @@ function renderBezelAndTrack(
   ctx.arc(0, 0, rOut - 2, 0, Math.PI * 2, true);
   ctx.fill();
 
-  // 72-flute 18k yellow gold fluted bezel
+  // 72-flute 18k yellow gold 3D triangular-ridge fluted bezel
   const flutes = 72;
   const fluteStep = (Math.PI * 2) / flutes;
   const rMid = (rOut + rBezelIn) * 0.5;
   const keyLightA = -2.35; // top-left studio key light
-  const fillLightA = 0.78; // warm lower-right bounce
+  const fillLightA = 0.78; // warm lower-right studio bounce
+
+  const goldRamp = (lum: number): [number, number, number] => {
+    const l = Math.max(0, Math.min(1, lum));
+    if (l < 0.38) {
+      const t = l / 0.38;
+      return [
+        Math.round(48 + (152 - 48) * t),
+        Math.round(32 + (112 - 32) * t),
+        Math.round(8 + (34 - 8) * t),
+      ];
+    }
+    if (l < 0.78) {
+      const t = (l - 0.38) / 0.4;
+      return [
+        Math.round(152 + (238 - 152) * t),
+        Math.round(112 + (202 - 112) * t),
+        Math.round(34 + (108 - 34) * t),
+      ];
+    }
+    const t = (l - 0.78) / 0.22;
+    return [
+      Math.round(238 + (255 - 238) * t),
+      Math.round(202 + (250 - 202) * t),
+      Math.round(108 + (226 - 108) * t),
+    ];
+  };
 
   for (let i = 0; i < flutes; i++) {
     const a0 = i * fluteStep;
     const aPeak = a0 + fluteStep * 0.5;
     const a1 = a0 + fluteStep;
 
-    // Two triangular prism facets per flute with surface-normal studio lighting
-    const facets: [number, number, number][] = [
-      [a0, aPeak, a0 + fluteStep * 0.25 - 0.58],
-      [aPeak, a1, aPeak + fluteStep * 0.25 + 0.58],
+    // Two opposing steeply-sloped 3D triangular prism facets per flute
+    const facets: [number, number, number, boolean][] = [
+      [a0, aPeak, a0 + fluteStep * 0.25 - 1.02, false],
+      [aPeak, a1, aPeak + fluteStep * 0.25 + 1.02, true],
     ];
 
-    for (const [fa0, fa1, normalA] of facets) {
+    for (const [fa0, fa1, normalA, isRightSlope] of facets) {
       const key = Math.max(0, Math.cos(normalA - keyLightA));
-      const fill = Math.max(0, Math.cos(normalA - fillLightA)) * 0.48;
-      const spec = Math.pow(key, 6) * 0.65 + Math.pow(fill, 4) * 0.22;
-      const lum = Math.min(1, 0.14 + key * 0.62 + fill * 0.34 + spec);
+      const fill = Math.max(0, Math.cos(normalA - fillLightA)) * 0.52;
+      const spec = Math.pow(key, 5) * 0.75 + Math.pow(fill, 4) * 0.3;
+      // Add subtle intrinsic slope contrast so every single flute reads 3D even in shadow zones
+      const slopeBias = isRightSlope ? -0.09 : 0.08;
+      const lum = Math.max(0.06, Math.min(1, 0.12 + slopeBias + key * 0.58 + fill * 0.34 + spec));
 
-      // Rich 18k yellow gold color ramp (deep bronze -> rich gold -> bright champagne)
-      let r: number, g: number, b: number;
-      if (lum < 0.45) {
-        const t = lum / 0.45;
-        r = Math.round(74 + (168 - 74) * t);
-        g = Math.round(52 + (128 - 52) * t);
-        b = Math.round(16 + (46 - 16) * t);
-      } else if (lum < 0.82) {
-        const t = (lum - 0.45) / 0.37;
-        r = Math.round(168 + (238 - 168) * t);
-        g = Math.round(128 + (205 - 128) * t);
-        b = Math.round(46 + (116 - 46) * t);
+      const [rDark, gDark, bDark] = goldRamp(lum * 0.66);
+      const [rMidC, gMidC, bMidC] = goldRamp(lum);
+      const [rPeakC, gPeakC, bPeakC] = goldRamp(Math.min(1, lum * 1.18 + 0.08));
+
+      // Tangential gradient from valley trough up to triangular ridge apex
+      const x0 = Math.cos(fa0) * rMid;
+      const y0 = Math.sin(fa0) * rMid;
+      const x1 = Math.cos(fa1) * rMid;
+      const y1 = Math.sin(fa1) * rMid;
+      const fGrad = ctx.createLinearGradient(x0, y0, x1, y1);
+      if (!isRightSlope) {
+        fGrad.addColorStop(0.0, `rgb(${rDark}, ${gDark}, ${bDark})`);
+        fGrad.addColorStop(0.55, `rgb(${rMidC}, ${gMidC}, ${bMidC})`);
+        fGrad.addColorStop(1.0, `rgb(${rPeakC}, ${gPeakC}, ${bPeakC})`);
       } else {
-        const t = (lum - 0.82) / 0.18;
-        r = Math.round(238 + (255 - 238) * t);
-        g = Math.round(205 + (246 - 205) * t);
-        b = Math.round(116 + (214 - 116) * t);
+        fGrad.addColorStop(0.0, `rgb(${rPeakC}, ${gPeakC}, ${bPeakC})`);
+        fGrad.addColorStop(0.45, `rgb(${rMidC}, ${gMidC}, ${bMidC})`);
+        fGrad.addColorStop(1.0, `rgb(${rDark}, ${gDark}, ${bDark})`);
       }
-
-      const fGrad = ctx.createRadialGradient(
-        Math.cos(aPeak) * rMid * 0.15,
-        Math.sin(aPeak) * rMid * 0.15,
-        rBezelIn,
-        0,
-        0,
-        rOut,
-      );
-      fGrad.addColorStop(0, `rgb(${Math.round(r * 0.82)}, ${Math.round(g * 0.8)}, ${Math.round(b * 0.78)})`);
-      fGrad.addColorStop(0.52, `rgb(${r}, ${g}, ${b})`);
-      fGrad.addColorStop(1, `rgb(${Math.min(255, Math.round(r * 1.06))}, ${Math.min(255, Math.round(g * 1.04))}, ${Math.min(255, Math.round(b * 1.0))})`);
 
       ctx.fillStyle = fGrad;
       ctx.beginPath();
@@ -201,29 +228,46 @@ function renderBezelAndTrack(
       ctx.fill();
     }
 
-    // Crisp specular ridge line down each flute crest
-    ctx.strokeStyle = 'rgba(255, 248, 220, 0.22)';
-    ctx.lineWidth = 0.65;
+    // Crisp dark V-valley groove between adjacent triangular ridges
+    ctx.strokeStyle = 'rgba(34, 20, 4, 0.72)';
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.moveTo(Math.cos(aPeak) * rBezelIn, Math.sin(aPeak) * rBezelIn);
-    ctx.lineTo(Math.cos(aPeak) * rOut, Math.sin(aPeak) * rOut);
+    ctx.moveTo(Math.cos(a0) * (rBezelIn + 1.5), Math.sin(a0) * (rBezelIn + 1.5));
+    ctx.lineTo(Math.cos(a0) * (rOut - 1.5), Math.sin(a0) * (rOut - 1.5));
+    ctx.stroke();
+
+    // Razor-sharp bright specular crest down each triangular flute apex
+    const crestLit =
+      Math.max(0, Math.cos(aPeak - keyLightA)) * 0.75 +
+      Math.max(0, Math.cos(aPeak - fillLightA)) * 0.4;
+    ctx.strokeStyle = `rgba(255, 250, 224, ${(0.18 + crestLit * 0.56).toFixed(3)})`;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(aPeak) * (rBezelIn + 2.0), Math.sin(aPeak) * (rBezelIn + 2.0));
+    ctx.lineTo(Math.cos(aPeak) * (rOut - 2.0), Math.sin(aPeak) * (rOut - 2.0));
     ctx.stroke();
   }
 
-  // Polished 18k gold outer and inner bezel retaining bevels
+  // Polished 18k gold outer and inner chamfered bezel retaining shoulders
   const rimGrad = ctx.createLinearGradient(-rOut, -rOut, rOut, rOut);
-  rimGrad.addColorStop(0, '#FFF4C8');
-  rimGrad.addColorStop(0.35, '#CFA64C');
-  rimGrad.addColorStop(0.7, '#7D5B1A');
-  rimGrad.addColorStop(1, '#F1D484');
+  rimGrad.addColorStop(0.0, '#FFF8DA');
+  rimGrad.addColorStop(0.32, '#DFBA5E');
+  rimGrad.addColorStop(0.68, '#7A5716');
+  rimGrad.addColorStop(1.0, '#F5DC92');
 
   ctx.strokeStyle = rimGrad;
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = 3.4;
   ctx.beginPath();
-  ctx.arc(0, 0, rOut - 1.4, 0, Math.PI * 2);
+  ctx.arc(0, 0, rOut - 1.5, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(32, 22, 6, 0.75)';
+  ctx.strokeStyle = 'rgba(255, 248, 214, 0.55)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(0, 0, rBezelIn + 2.6, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(28, 18, 4, 0.82)';
   ctx.lineWidth = 2.0;
   ctx.beginPath();
   ctx.arc(0, 0, rBezelIn + 0.8, 0, Math.PI * 2);
@@ -326,12 +370,12 @@ function renderMainplate(
   ctx.save();
   ctx.beginPath();
   ctx.arc(0, 0, rPlate, 0, Math.PI * 2);
-  // Pierced dark skeleton recesses beneath balance wheel, escape wheel, and barrel
-  ctx.moveTo(ESCAPEMENT.balanceX + 86, ESCAPEMENT.balanceY);
-  ctx.arc(ESCAPEMENT.balanceX, ESCAPEMENT.balanceY, 86, 0, Math.PI * 2, true);
+  // Pierced dark skeleton recesses beneath balance wheel, escape wheel, and pallet fork
+  ctx.moveTo(ESCAPEMENT.balanceX + 78, ESCAPEMENT.balanceY);
+  ctx.arc(ESCAPEMENT.balanceX, ESCAPEMENT.balanceY, 78, 0, Math.PI * 2, true);
 
-  ctx.moveTo(GEARS.escapeWheel.x + 42, GEARS.escapeWheel.y);
-  ctx.arc(GEARS.escapeWheel.x, GEARS.escapeWheel.y, 42, 0, Math.PI * 2, true);
+  ctx.moveTo(GEARS.escapeWheel.x + 52, GEARS.escapeWheel.y);
+  ctx.arc(GEARS.escapeWheel.x, GEARS.escapeWheel.y, 52, 0, Math.PI * 2, true);
 
   // Sculpted open recess under upper-right calendar train
   ctx.moveTo(188, -110);
@@ -340,41 +384,50 @@ function renderMainplate(
   fillWithTexture(ctx, textures.perlage, rPlate, 'evenodd');
   ctx.restore();
 
-  // Stepped machined recesses (darkened circular wells for Barrel, Third, Balance, Escape)
+  // Dark recessed machined gear channel (r = 333..351) so all 31 internal Date teeth read razor-sharp!
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, CALENDAR_GEOMETRY.dateInnerRadius + 1, 0, Math.PI * 2);
+  ctx.arc(0, 0, CALENDAR_GEOMETRY.dayOuterRadius - 1, 0, Math.PI * 2, true);
+  ctx.fillStyle = 'rgba(10, 13, 18, 0.78)';
+  ctx.fill('evenodd');
+  ctx.restore();
+
+  // Stepped machined recesses (darkened circular wells for Barrel, Third, Center, Cal24)
   const wells: [number, number, number][] = [
-    [GEARS.barrel.x, GEARS.barrel.y, 133],
-    [GEARS.thirdWheel.x, GEARS.thirdWheel.y, 117],
-    [0, 0, 118],
+    [GEARS.barrel.x, GEARS.barrel.y, 124],
+    [GEARS.thirdWheel.x, GEARS.thirdWheel.y, 92],
+    [0, 0, 114],
     [GEARS.cal24Wheel.x, GEARS.cal24Wheel.y, 102],
   ];
   for (const [wx, wy, wr] of wells) {
     ctx.save();
-    ctx.fillStyle = 'rgba(7, 9, 13, 0.42)';
+    ctx.fillStyle = 'rgba(10, 13, 18, 0.34)';
     ctx.beginPath();
     ctx.arc(wx, wy, wr, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(205, 214, 226, 0.22)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(235, 242, 250, 0.42)';
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.restore();
   }
 
   // Machined calendar shelf recess ring under the champagne Day & Date rings
-  ctx.strokeStyle = 'rgba(218, 226, 238, 0.24)';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(235, 242, 250, 0.38)';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(0, 0, CALENDAR_GEOMETRY.dayInnerRadius - 8, 0, Math.PI * 2);
+  ctx.arc(0, 0, CALENDAR_GEOMETRY.dayInnerRadius - 14, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Beveled dark rims around the open balance & escape cutouts
-  ctx.strokeStyle = 'rgba(225, 232, 242, 0.34)';
-  ctx.lineWidth = 1.8;
+  // Beveled bright steel rims around the open balance & escape cutouts
+  ctx.strokeStyle = 'rgba(242, 247, 255, 0.56)';
+  ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.arc(ESCAPEMENT.balanceX, ESCAPEMENT.balanceY, 86, 0, Math.PI * 2);
+  ctx.arc(ESCAPEMENT.balanceX, ESCAPEMENT.balanceY, 78, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(GEARS.escapeWheel.x, GEARS.escapeWheel.y, 42, 0, Math.PI * 2);
+  ctx.arc(GEARS.escapeWheel.x, GEARS.escapeWheel.y, 52, 0, Math.PI * 2);
   ctx.stroke();
 
   // Lower mainplate jewel bearings visible through cutouts
@@ -402,24 +455,33 @@ function renderDateRing(pxPerUnit: number): HTMLCanvasElement {
   const slots = 31;
   const step = (Math.PI * 2) / slots;
 
-  // Machined brushed steel/brass inner indexing teeth (31 teeth, open center!)
+  // Crisp machined 904L steel/gold inner ratchet indexing teeth (31 teeth, open center!)
+  // Tooth tips at i*step + step/2, valleys at i*step (aligned with jumper beak)
   ctx.save();
   ctx.beginPath();
   for (let i = 0; i < slots; i++) {
     const a = i * step + step * 0.5;
-    const aL = a - step * 0.22;
-    const aR = a + step * 0.22;
-    ctx.moveTo(Math.cos(aL) * (rIn + 2), Math.sin(aL) * (rIn + 2));
-    ctx.lineTo(Math.cos(a) * rTooth, Math.sin(a) * rTooth);
-    ctx.lineTo(Math.cos(aR) * (rIn + 2), Math.sin(aR) * (rIn + 2));
+    const aL = a - step * 0.28;
+    const aTL = a - step * 0.05;
+    const aTR = a + step * 0.05;
+    const aR = a + step * 0.28;
+    ctx.moveTo(Math.cos(aL) * (rIn + 2.2), Math.sin(aL) * (rIn + 2.2));
+    ctx.lineTo(Math.cos(aTL) * rTooth, Math.sin(aTL) * rTooth);
+    ctx.lineTo(Math.cos(aTR) * rTooth, Math.sin(aTR) * rTooth);
+    ctx.lineTo(Math.cos(aR) * (rIn + 2.2), Math.sin(aR) * (rIn + 2.2));
     ctx.closePath();
   }
   const toothGrad = ctx.createLinearGradient(-rIn, -rIn, rIn, rIn);
-  toothGrad.addColorStop(0, '#D4B66A');
-  toothGrad.addColorStop(0.5, '#8F7538');
-  toothGrad.addColorStop(1, '#C7A95E');
+  toothGrad.addColorStop(0.0, '#E8EFF6');
+  toothGrad.addColorStop(0.32, '#B6BFC9');
+  toothGrad.addColorStop(0.66, '#767E89');
+  toothGrad.addColorStop(1.0, '#D4DCE5');
   ctx.fillStyle = toothGrad;
   ctx.fill();
+  ctx.strokeStyle = 'rgba(18, 22, 28, 0.82)';
+  ctx.lineWidth = 1.05;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
   ctx.restore();
 
   // Warm champagne-ivory circular brushed date ring
@@ -495,26 +557,35 @@ function renderDayRing(pxPerUnit: number): HTMLCanvasElement {
   const rTooth = CALENDAR_GEOMETRY.dayInnerTeethRadius; // 286
   const rMid = (rOut + rIn) * 0.5;
 
-  // 28 machined star-indexing teeth along inner circumference (4 per weekday)
+  // 28 crisp machined star-indexing teeth along inner circumference (4 per weekday)
+  // Tooth tips at i*tStep, valleys at (i+0.5)*tStep
   const teeth = 28;
   const tStep = (Math.PI * 2) / teeth;
   ctx.save();
   ctx.beginPath();
   for (let i = 0; i < teeth; i++) {
     const a = i * tStep;
-    const aL = a - tStep * 0.24;
-    const aR = a + tStep * 0.24;
-    ctx.moveTo(Math.cos(aL) * (rIn + 1.5), Math.sin(aL) * (rIn + 1.5));
-    ctx.lineTo(Math.cos(a) * rTooth, Math.sin(a) * rTooth);
-    ctx.lineTo(Math.cos(aR) * (rIn + 1.5), Math.sin(aR) * (rIn + 1.5));
+    const aL = a - tStep * 0.28;
+    const aTL = a - tStep * 0.05;
+    const aTR = a + tStep * 0.05;
+    const aR = a + tStep * 0.28;
+    ctx.moveTo(Math.cos(aL) * (rIn + 2.0), Math.sin(aL) * (rIn + 2.0));
+    ctx.lineTo(Math.cos(aTL) * rTooth, Math.sin(aTL) * rTooth);
+    ctx.lineTo(Math.cos(aTR) * rTooth, Math.sin(aTR) * rTooth);
+    ctx.lineTo(Math.cos(aR) * (rIn + 2.0), Math.sin(aR) * (rIn + 2.0));
     ctx.closePath();
   }
   const toothGrad = ctx.createLinearGradient(-rIn, -rIn, rIn, rIn);
-  toothGrad.addColorStop(0, '#E0C374');
-  toothGrad.addColorStop(0.5, '#927535');
-  toothGrad.addColorStop(1, '#CEAE5E');
+  toothGrad.addColorStop(0.0, '#FFF1BE');
+  toothGrad.addColorStop(0.35, '#D7B359');
+  toothGrad.addColorStop(0.68, '#8E6A1F');
+  toothGrad.addColorStop(1.0, '#E8C872');
   ctx.fillStyle = toothGrad;
   ctx.fill();
+  ctx.strokeStyle = 'rgba(32, 22, 6, 0.85)';
+  ctx.lineWidth = 1.05;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
   ctx.restore();
 
   // Warm champagne-ivory weekday ring
@@ -608,32 +679,31 @@ function renderSkeletonBridges(
   ctx.scale(pxPerUnit, pxPerUnit);
   ctx.translate(FULL_HALF, FULL_HALF);
 
-  const armW = fullSkeleton ? 15 : 27;
+  const armW = fullSkeleton ? 14 : 24;
 
-  // 1. In Semi-Open mode, render a sculpted openworked Côtes de Genève
-  //    peripheral bridge ring partially framing the calendar rings with 4 wide
-  //    skeleton windows (leaving 12 o'clock Day arc, 3 o'clock Date window, and
-  //    broad open arcs to see the calendar rings & teeth clearly!).
+  // 1. In Semi-Open mode, render a sculpted openworked satin 904L stainless steel
+  //    peripheral bridge ring framing the calendar apertures while leaving wide
+  //    skeleton windows exposing the inner Date & Day teeth, jumper springs, and
+  //    5–7 o'clock escapement.
   if (!fullSkeleton) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(0, 0, CALENDAR_GEOMETRY.trackInnerRadius + 1, 0, Math.PI * 2);
     ctx.arc(0, 0, CALENDAR_GEOMETRY.dayInnerRadius - 2, 0, Math.PI * 2, true);
 
-    // Cut out the 12 o'clock Day Arc aperture + 3 o'clock Date window + 4 wide skeleton viewing arcs
     const cutouts: [number, number, number, number][] = [
       // 12 o'clock Day arc cutout (exposes full weekday cleanly)
       [CALENDAR_GEOMETRY.dayInnerRadius - 1, CALENDAR_GEOMETRY.dayOuterRadius + 1, -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45],
       // 3 o'clock Date window cutout
       [CALENDAR_GEOMETRY.dateInnerRadius - 1, CALENDAR_GEOMETRY.dateOuterRadius + 1, -0.14, 0.14],
-      // Openworked inspection window: upper-right (1:15..2:30) showing both rings
-      [CALENDAR_GEOMETRY.dayInnerRadius + 6, CALENDAR_GEOMETRY.dateOuterRadius - 6, -0.96, -0.22],
-      // Openworked inspection window: lower-right (4:00..5:40) showing jumper spring & rings
-      [CALENDAR_GEOMETRY.dayInnerRadius + 6, CALENDAR_GEOMETRY.dateOuterRadius - 6, 0.24, 1.38],
-      // Openworked inspection window: lower-left (6:20..8:45)
-      [CALENDAR_GEOMETRY.dayInnerRadius + 6, CALENDAR_GEOMETRY.dateOuterRadius - 6, 1.76, 2.94],
-      // Openworked inspection window: upper-left (9:20..10:45)
-      [CALENDAR_GEOMETRY.dayInnerRadius + 6, CALENDAR_GEOMETRY.dateOuterRadius - 6, -2.96, -2.14],
+      // Openworked inspection window: upper-right (1:15..2:30) exposing 24h driving finger & calendar teeth
+      [CALENDAR_GEOMETRY.dayInnerRadius - 1, CALENDAR_GEOMETRY.dateOuterRadius - 6, -0.96, -0.22],
+      // Openworked inspection window: lower-right (3:45..5:45) exposing ruby-tipped Date jumper spring & teeth
+      [CALENDAR_GEOMETRY.dayInnerRadius - 1, CALENDAR_GEOMETRY.dateOuterRadius - 6, 0.22, 1.46],
+      // Openworked inspection window: lower-left (6:15..8:45)
+      [CALENDAR_GEOMETRY.dayInnerRadius - 1, CALENDAR_GEOMETRY.dateOuterRadius - 6, 1.68, 2.94],
+      // Openworked inspection window: upper-left (9:20..10:45) exposing Day jumper spring & teeth
+      [CALENDAR_GEOMETRY.dayInnerRadius - 1, CALENDAR_GEOMETRY.dateOuterRadius - 6, -2.96, -2.14],
     ];
 
     for (const [r0, r1, a0, a1] of cutouts) {
@@ -644,44 +714,37 @@ function renderSkeletonBridges(
       ctx.closePath();
     }
 
-    // Fill with dark rhodium Côtes de Genève + subtle translucent tint so rings read richly
+    // Authentic bright satin-brushed 904L stainless steel Côtes de Genève finish
     ctx.save();
     ctx.clip('evenodd');
-    ctx.drawImage(
-      textures.cotesDeGeneve,
-      -410,
-      -410,
-      820,
-      820,
-    );
-    // Deep architectural dark-steel tonal balance so gold hands & champagne rings pop
-    ctx.fillStyle = 'rgba(14, 17, 23, 0.44)';
+    ctx.drawImage(textures.cotesDeGeneve, -410, -410, 820, 820);
+    const steelSheen = ctx.createLinearGradient(-400, -400, 400, 400);
+    steelSheen.addColorStop(0.0, 'rgba(255, 255, 255, 0.12)');
+    steelSheen.addColorStop(0.5, 'rgba(200, 210, 222, 0.02)');
+    steelSheen.addColorStop(1.0, 'rgba(28, 34, 44, 0.18)');
+    ctx.fillStyle = steelSheen;
     ctx.fillRect(-410, -410, 820, 820);
     ctx.restore();
 
-    strokeAnglageBevel(ctx, 2.0);
+    strokeAnglageBevel(ctx, 2.3);
     ctx.restore();
   }
 
-  // 2. Sculpted Skeletonized Going-Train & Barrel Bridges (Côtes de Genève + Anglage)
+  // 2. Sculpted Skeletonized Going-Train & Barrel Bridges (True 904L Steel + Mirror Anglage)
   const buildBridgeRibsPath = () => {
     ctx.beginPath();
 
-    // A) Barrel & Upper-Left Arch Bridge (anchors at peripheral ring -> Barrel arbor -> Center arbor)
     const bx = GEARS.barrel.x;
     const by = GEARS.barrel.y;
     const tx = GEARS.thirdWheel.x;
     const ty = GEARS.thirdWheel.y;
     const ex = GEARS.escapeWheel.x;
     const ey = GEARS.escapeWheel.y;
-    const px = ESCAPEMENT.palletX;
-    const py = ESCAPEMENT.palletY;
     const mx = GEARS.minuteWheel.x;
     const my = GEARS.minuteWheel.y;
     const cx24 = GEARS.cal24Wheel.x;
     const cy24 = GEARS.cal24Wheel.y;
 
-    // Helper for sculpted tapered bridge strut between two points
     const addStrut = (
       x1: number,
       y1: number,
@@ -712,56 +775,40 @@ function renderSkeletonBridges(
       ctx.arc(x, y, r, 0, Math.PI * 2);
     };
 
-    // Sculpted ribs connecting every real watch arbor to the outer chassis ring!
     // 1. Barrel anchor strut (10:30 edge -> Barrel hub -> Center)
-    addStrut(-218, -212, bx, by, armW * 0.85, armW * 0.9, -12);
-    addStrut(bx, by, 0, 0, armW * 0.72, armW * 0.85, 14);
-    addBoss(bx, by, fullSkeleton ? 17 : 24);
+    addStrut(-218, -212, bx, by, armW * 0.85, armW * 0.88, -12);
+    addStrut(bx, by, 0, 0, armW * 0.72, armW * 0.84, 14);
+    addBoss(bx, by, fullSkeleton ? 16 : 23);
 
-    // 2. Third wheel bridge arm (8:00 edge -> Third arbor -> Center)
-    addStrut(-254, 152, tx, ty, armW * 0.82, armW * 0.78, 10);
-    addStrut(tx, ty, 0, 0, armW * 0.68, armW * 0.78, -12);
-    addBoss(tx, ty, fullSkeleton ? 16 : 22);
+    // 2. Third wheel bridge arm (~8:15 edge -> Third arbor -> Center)
+    addStrut(-270, 114, tx, ty, armW * 0.8, armW * 0.76, 10);
+    addStrut(tx, ty, 0, 0, armW * 0.66, armW * 0.76, -12);
+    addBoss(tx, ty, fullSkeleton ? 15 : 21);
 
-    // 3. Escape & Pallet cock (4:15 edge -> Escape arbor -> Pallet arbor)
-    addStrut(214, 198, ex, ey, armW * 0.78, armW * 0.72, -10);
-    addStrut(ex, ey, px, py, armW * 0.55, armW * 0.52, 6);
-    addBoss(ex, ey, fullSkeleton ? 13 : 18);
-    addBoss(px, py, fullSkeleton ? 10 : 13);
+    // 3. Sleek Escape Wheel cock entering from ~3:45 rim so 4:30–7:00 stays 100% OPEN!
+    addStrut(268, 92, ex, ey, armW * 0.62, armW * 0.54, -12);
+    addBoss(ex, ey, fullSkeleton ? 12 : 14.5);
 
-    // 4. Motion works & 24h calendar bridge arm
+    // 4. Motion works & 24h calendar bridge arms
     if (!fullSkeleton) {
-      // Semi-Open shows a sweeping arched bridge supporting Minute & Cal24 arbors
-      addStrut(0, 0, mx, my, armW * 0.65, armW * 0.62, -6);
-      addStrut(mx, my, -38, -280, armW * 0.62, armW * 0.75, 10);
-      addStrut(0, 0, cx24, cy24, armW * 0.62, armW * 0.65, 12);
-      addStrut(cx24, cy24, 266, -110, armW * 0.65, armW * 0.78, -10);
+      addStrut(0, 0, mx, my, armW * 0.62, armW * 0.6, -6);
+      addStrut(mx, my, -38, -284, armW * 0.6, armW * 0.72, 10);
+      addStrut(0, 0, cx24, cy24, armW * 0.6, armW * 0.62, 12);
+      addStrut(cx24, cy24, 266, -112, armW * 0.62, armW * 0.74, -10);
       addBoss(mx, my, 15);
-      addBoss(cx24, cy24, 18);
+      addBoss(cx24, cy24, 17);
     } else {
-      // Full Skeleton uses razor-slender arched bridge struts so Motion Works & Cal24 are 95% exposed!
       addStrut(mx, my, -36, -286, 8.5, 11, 8);
-      addStrut(cx24, cy24, 268, -108, 9.5, 12, -8);
+      addStrut(cx24, cy24, 266, -112, 9.0, 11.5, -8);
       addBoss(mx, my, 11);
       addBoss(cx24, cy24, 13);
     }
 
     // Center arbor sculpted bridge boss
-    addBoss(0, 0, fullSkeleton ? 21 : 28);
+    addBoss(0, 0, fullSkeleton ? 20 : 27);
   };
 
-  // Cast shadow beneath bridges
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-  ctx.shadowBlur = 12;
-  ctx.shadowOffsetX = 4;
-  ctx.shadowOffsetY = 6;
-  buildBridgeRibsPath();
-  ctx.fillStyle = '#252A32';
-  ctx.fill();
-  ctx.restore();
-
-  // Fill bridges with authentic Côtes de Genève brushed 904L steel
+  // Fill bridges with bright satin-brushed 904L stainless steel Côtes de Genève
   ctx.save();
   buildBridgeRibsPath();
   fillWithTexture(ctx, textures.cotesDeGeneve, 420);
@@ -770,13 +817,12 @@ function renderSkeletonBridges(
   // Mirror-beveled chamfered anglage edges along every rib
   ctx.save();
   buildBridgeRibsPath();
-  strokeAnglageBevel(ctx, fullSkeleton ? 1.8 : 2.3);
+  strokeAnglageBevel(ctx, fullSkeleton ? 2.0 : 2.5);
   ctx.restore();
 
   // 3. Synthetic crimson ruby bearings set in 18k gold chatons at every arbor
   drawRubyChaton(ctx, GEARS.thirdWheel.x, GEARS.thirdWheel.y, 7.6, true);
   drawRubyChaton(ctx, GEARS.escapeWheel.x, GEARS.escapeWheel.y, 6.2, true);
-  drawRubyChaton(ctx, ESCAPEMENT.palletX, ESCAPEMENT.palletY, 4.6, true);
   drawRubyChaton(ctx, GEARS.minuteWheel.x, GEARS.minuteWheel.y, 5.5, true);
   drawRubyChaton(ctx, GEARS.cal24Wheel.x, GEARS.cal24Wheel.y, 6.8, true);
   drawRubyChaton(ctx, 0, 0, 10.5, false);
@@ -784,10 +830,10 @@ function renderSkeletonBridges(
   // 4. Mirror-polished bevel-slotted 904L steel bridge screws
   const screws: [number, number, number, number][] = [
     [-204, -198, 7.5, 0.42],
-    [-236, 140, 7.2, 1.15],
-    [198, 184, 6.8, -0.55],
+    [-248, 104, 7.2, 1.15],
+    [244, 84, 6.5, -0.55],
     [-34, -264, 6.2, 0.88],
-    [248, -102, 6.8, -0.25],
+    [246, -104, 6.8, -0.25],
     [GEARS.barrel.x - 16, GEARS.barrel.y - 16, 5.2, 0.65],
   ];
   for (const [sx, sy, sr, sa] of screws) {
@@ -798,7 +844,7 @@ function renderSkeletonBridges(
 }
 
 /**
- * 5. Sculpted horizontal Caliber 3255 Balance Bridge across 6 o'clock (y = 172),
+ * 5. Sculpted horizontal Caliber 3255 Balance Bridge across 6 o'clock (y = 174),
  *    rendered above the oscillating balance wheel & blue Parachrom hairspring!
  */
 function renderBalanceBridge(
@@ -812,35 +858,24 @@ function renderBalanceBridge(
   ctx.translate(FULL_HALF, FULL_HALF);
 
   const bx = ESCAPEMENT.balanceX; // 0
-  const by = ESCAPEMENT.balanceY; // 172
+  const by = ESCAPEMENT.balanceY; // 174
 
   const traceBridge = () => {
     ctx.beginPath();
-    // Classic Rolex double-anchored horizontal traverse balance bridge
-    ctx.moveTo(bx - 134, by - 14);
-    ctx.quadraticCurveTo(bx - 70, by - 9, bx - 22, by - 15);
-    ctx.arc(bx, by, 23, -Math.PI * 0.78, -Math.PI * 0.22, false);
-    ctx.quadraticCurveTo(bx + 70, by - 9, bx + 134, by - 14);
-    ctx.quadraticCurveTo(bx + 144, by, bx + 134, by + 14);
-    ctx.quadraticCurveTo(bx + 70, by + 9, bx + 22, by + 15);
-    ctx.arc(bx, by, 23, Math.PI * 0.22, Math.PI * 0.78, false);
-    ctx.quadraticCurveTo(bx - 70, by + 9, bx - 134, by + 14);
-    ctx.quadraticCurveTo(bx - 144, by, bx - 134, by - 14);
+    // Sleek Rolex double-anchored horizontal traverse balance bridge (leaves upper escapement unobstructed)
+    ctx.moveTo(bx - 114, by - 11.5);
+    ctx.quadraticCurveTo(bx - 60, by - 7.0, bx - 20, by - 13.5);
+    ctx.arc(bx, by, 20.5, -Math.PI * 0.78, -Math.PI * 0.22, false);
+    ctx.quadraticCurveTo(bx + 60, by - 7.0, bx + 114, by - 11.5);
+    ctx.quadraticCurveTo(bx + 124, by, bx + 114, by + 11.5);
+    ctx.quadraticCurveTo(bx + 60, by + 7.0, bx + 20, by + 13.5);
+    ctx.arc(bx, by, 20.5, Math.PI * 0.22, Math.PI * 0.78, false);
+    ctx.quadraticCurveTo(bx - 60, by + 7.0, bx - 114, by + 11.5);
+    ctx.quadraticCurveTo(bx - 124, by, bx - 114, by - 11.5);
     ctx.closePath();
   };
 
-  // Shadow onto balance wheel & hairspring
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
-  ctx.shadowBlur = 11;
-  ctx.shadowOffsetX = 3;
-  ctx.shadowOffsetY = 5;
-  traceBridge();
-  ctx.fillStyle = '#242932';
-  ctx.fill();
-  ctx.restore();
-
-  // Fill with Côtes de Genève brushed steel
+  // Fill with bright satin 904L steel Côtes de Genève
   ctx.save();
   traceBridge();
   fillWithTexture(ctx, textures.cotesDeGeneve, 420);
@@ -849,7 +884,7 @@ function renderBalanceBridge(
   // Mirror-polished anglage bevel
   ctx.save();
   traceBridge();
-  strokeAnglageBevel(ctx, 2.0);
+  strokeAnglageBevel(ctx, 2.2);
   ctx.restore();
 
   // Gold hairspring stud holder arm extending slightly upward-left
@@ -860,7 +895,7 @@ function renderBalanceBridge(
   studGrad.addColorStop(1, '#7D5B1C');
   ctx.fillStyle = studGrad;
   ctx.beginPath();
-  ctx.roundRect(bx - 46, by - 24, 15, 9, 3);
+  ctx.roundRect(bx - 44, by - 23, 14, 8.5, 3);
   ctx.fill();
   ctx.strokeStyle = 'rgba(30, 20, 6, 0.7)';
   ctx.lineWidth = 0.8;
@@ -868,8 +903,8 @@ function renderBalanceBridge(
   ctx.restore();
 
   // Twin height-adjustment screws on left & right feet (signature Rolex traverse bridge!)
-  drawSlottedScrew(ctx, bx - 118, by, 7.2, 0.35);
-  drawSlottedScrew(ctx, bx + 118, by, 7.2, -0.45);
+  drawSlottedScrew(ctx, bx - 104, by, 6.8, 0.35);
+  drawSlottedScrew(ctx, bx + 104, by, 6.8, -0.45);
 
   // Gold Microstella-style Paraflex shock absorber spring + central crimson ruby jewel
   ctx.save();
@@ -1220,74 +1255,90 @@ function renderBatonHand(
   ctx.scale(pxPerUnit, pxPerUnit);
   ctx.translate(HAND_HALF, HAND_HALF);
 
-  // Crisp dark micro-edge outline so gold hands maintain razor-sharp legibility over skeleton gears
-  ctx.fillStyle = 'rgba(18, 12, 4, 0.85)';
+  // Crisp dark micro-edge outline so gold hands maintain instant legibility over bright steel & gold gears
+  ctx.fillStyle = 'rgba(12, 8, 2, 0.94)';
   ctx.beginPath();
-  ctx.moveTo(-tail - 1.5, -baseHalfW * 0.72 - 1);
-  ctx.lineTo(length - 10, -tipHalfW - 1);
-  ctx.lineTo(length + 1.5, 0);
-  ctx.lineTo(length - 10, tipHalfW + 1);
-  ctx.lineTo(-tail - 1.5, baseHalfW * 0.72 + 1);
+  ctx.moveTo(-tail - 1.8, -baseHalfW * 0.74 - 1.3);
+  ctx.lineTo(0, -baseHalfW - 1.3);
+  ctx.lineTo(length - 10, -tipHalfW - 1.3);
+  ctx.lineTo(length + 2.0, 0);
+  ctx.lineTo(length - 10, tipHalfW + 1.3);
+  ctx.lineTo(0, baseHalfW + 1.3);
+  ctx.lineTo(-tail - 1.8, baseHalfW * 0.74 + 1.3);
   ctx.closePath();
   ctx.fill();
 
-  // Upper sunlit facet of polished 18k yellow gold hand
+  // Sharp sunlit upper facet of mirror-polished 18k yellow gold hand
   const upperGrad = ctx.createLinearGradient(-tail, -baseHalfW, length, 0);
-  upperGrad.addColorStop(0.0, '#F7E7B0');
-  upperGrad.addColorStop(0.35, '#FFF6D4');
-  upperGrad.addColorStop(0.75, '#E4C26B');
-  upperGrad.addColorStop(1.0, '#FFF1BE');
+  upperGrad.addColorStop(0.0, '#FFF5C4');
+  upperGrad.addColorStop(0.32, '#FFFCE6');
+  upperGrad.addColorStop(0.72, '#EBC86E');
+  upperGrad.addColorStop(1.0, '#FFF7D4');
   ctx.fillStyle = upperGrad;
   ctx.beginPath();
-  ctx.moveTo(-tail, -baseHalfW * 0.72);
+  ctx.moveTo(-tail, -baseHalfW * 0.74);
   ctx.lineTo(0, -baseHalfW);
-  ctx.lineTo(length - 11, -tipHalfW);
+  ctx.lineTo(length - 10.5, -tipHalfW);
   ctx.lineTo(length, 0);
   ctx.lineTo(-tail, 0);
   ctx.closePath();
   ctx.fill();
 
-  // Lower shaded facet (classic Rolex faceted baton depth!)
+  // Sharp burnished lower facet (high-contrast Rolex faceted dauphine/baton ridge!)
   const lowerGrad = ctx.createLinearGradient(-tail, 0, length, baseHalfW);
-  lowerGrad.addColorStop(0.0, '#A67E2C');
-  lowerGrad.addColorStop(0.45, '#C9A148');
-  lowerGrad.addColorStop(0.85, '#7E5B1A');
-  lowerGrad.addColorStop(1.0, '#B9923B');
+  lowerGrad.addColorStop(0.0, '#8A641A');
+  lowerGrad.addColorStop(0.42, '#B68C32');
+  lowerGrad.addColorStop(0.82, '#5F410C');
+  lowerGrad.addColorStop(1.0, '#9E7622');
   ctx.fillStyle = lowerGrad;
   ctx.beginPath();
   ctx.moveTo(-tail, 0);
   ctx.lineTo(length, 0);
-  ctx.lineTo(length - 11, tipHalfW);
+  ctx.lineTo(length - 10.5, tipHalfW);
   ctx.lineTo(0, baseHalfW);
-  ctx.lineTo(-tail, baseHalfW * 0.72);
+  ctx.lineTo(-tail, baseHalfW * 0.74);
   ctx.closePath();
   ctx.fill();
 
-  // Subtle icy-blue Chromalight luminous center inlay
-  const lumeW = baseHalfW * 0.44;
+  // Razor-sharp gleaming specular center ridge along gold spine
+  ctx.strokeStyle = 'rgba(255, 252, 232, 0.72)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(-tail + 4, 0);
+  ctx.lineTo(length - 2, 0);
+  ctx.stroke();
+
+  // Slightly thicker crisp white Chromalight luminous center inlay with dark micro-bezel channel
+  const lumeW = baseHalfW * 0.54;
   ctx.save();
-  ctx.shadowColor = 'rgba(130, 224, 255, 0.35)';
-  ctx.shadowBlur = 5;
+  ctx.shadowColor = 'rgba(145, 230, 255, 0.42)';
+  ctx.shadowBlur = 4;
   const lumeGrad = ctx.createLinearGradient(lumeStart, -lumeW, lumeStart, lumeW);
-  lumeGrad.addColorStop(0, '#F5FDFF');
-  lumeGrad.addColorStop(0.5, '#DDF4FC');
-  lumeGrad.addColorStop(1, '#ABD7EA');
+  lumeGrad.addColorStop(0.0, '#FFFFFF');
+  lumeGrad.addColorStop(0.55, '#F2FAFF');
+  lumeGrad.addColorStop(1.0, '#D4EEF9');
   ctx.fillStyle = lumeGrad;
   ctx.beginPath();
-  ctx.roundRect(lumeStart, -lumeW, lumeEnd - lumeStart, lumeW * 2, lumeW * 0.7);
+  ctx.roundRect(lumeStart, -lumeW, lumeEnd - lumeStart, lumeW * 2, lumeW * 0.55);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(32, 20, 4, 0.72)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
   ctx.restore();
 
   // Center gold boss collar
-  const hubR = baseHalfW * 1.45;
+  const hubR = baseHalfW * 1.48;
   const hubGrad = ctx.createRadialGradient(-hubR * 0.3, -hubR * 0.3, 1, 0, 0, hubR);
-  hubGrad.addColorStop(0, '#FFF5CC');
-  hubGrad.addColorStop(0.55, '#CFA64C');
-  hubGrad.addColorStop(1, '#6C4C15');
+  hubGrad.addColorStop(0, '#FFF8DA');
+  hubGrad.addColorStop(0.55, '#D4AC4E');
+  hubGrad.addColorStop(1, '#644410');
   ctx.fillStyle = hubGrad;
   ctx.beginPath();
   ctx.arc(0, 0, hubR, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(18, 12, 3, 0.85)';
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
 
   return canvas;
 }
@@ -1415,27 +1466,33 @@ export function buildMovementSprites(
   baseCtx.setTransform(1, 0, 0, 1, 0, 0);
   baseCtx.drawImage(mainplate, 0, 0);
 
+  const bridgesSemiOpen = renderSkeletonBridges(textures, pxPerUnit, false);
+  const bridgesFullSkeleton = renderSkeletonBridges(textures, pxPerUnit, true);
+  const balanceBridge = renderBalanceBridge(textures, pxPerUnit);
   const balanceWheel = renderBalanceWheel(pxPerUnit);
-  const hourHand = renderBatonHand(pxPerUnit, 266, 48, 12.2, 8.8, 32, 232);
-  const minuteHand = renderBatonHand(pxPerUnit, 386, 58, 9.6, 5.8, 34, 346);
+  const hourHand = renderBatonHand(pxPerUnit, 268, 48, 12.8, 9.2, 30, 236);
+  const minuteHand = renderBatonHand(pxPerUnit, 388, 58, 10.2, 6.2, 32, 350);
   const secondHand = renderSecondsHand(pxPerUnit);
 
   return {
     baseLayer,
     dateRing: renderDateRing(pxPerUnit),
     dayRing: renderDayRing(pxPerUnit),
-    bridgesSemiOpen: renderSkeletonBridges(textures, pxPerUnit, false),
-    bridgesFullSkeleton: renderSkeletonBridges(textures, pxPerUnit, true),
+    bridgesSemiOpen,
+    bridgesSemiOpenShadow: bakeSpriteShadow(bridgesSemiOpen, FULL_HALF, pxPerUnit, 14, 0.86),
+    bridgesFullSkeleton,
+    bridgesFullSkeletonShadow: bakeSpriteShadow(bridgesFullSkeleton, FULL_HALF, pxPerUnit, 14, 0.86),
     apertureFrames: renderApertureFrames(pxPerUnit),
     balanceWheel,
-    balanceWheelShadow: bakeSpriteShadow(balanceWheel, BALANCE_HALF, pxPerUnit, 9, 0.62),
-    balanceBridge: renderBalanceBridge(textures, pxPerUnit),
+    balanceWheelShadow: bakeSpriteShadow(balanceWheel, BALANCE_HALF, pxPerUnit, 10, 0.68),
+    balanceBridge,
+    balanceBridgeShadow: bakeSpriteShadow(balanceBridge, FULL_HALF, pxPerUnit, 13, 0.84),
     hourHand,
-    hourHandShadow: bakeSpriteShadow(hourHand, HAND_HALF, pxPerUnit, 10, 0.68),
+    hourHandShadow: bakeSpriteShadow(hourHand, HAND_HALF, pxPerUnit, 11, 0.88),
     minuteHand,
-    minuteHandShadow: bakeSpriteShadow(minuteHand, HAND_HALF, pxPerUnit, 12, 0.7),
+    minuteHandShadow: bakeSpriteShadow(minuteHand, HAND_HALF, pxPerUnit, 13, 0.9),
     secondHand,
-    secondHandShadow: bakeSpriteShadow(secondHand, HAND_HALF, pxPerUnit, 13, 0.66),
+    secondHandShadow: bakeSpriteShadow(secondHand, HAND_HALF, pxPerUnit, 14, 0.84),
     fullHalfSize: FULL_HALF,
     balanceHalfSize: BALANCE_HALF,
     handHalfSize: HAND_HALF,
